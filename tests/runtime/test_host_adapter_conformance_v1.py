@@ -151,6 +151,20 @@ class HostAdapterConformanceV1Tests(unittest.TestCase):
         self.assertTrue(admission["python_complete_must_remain_false"])
         self.assertTrue(admission["rust_resume_must_remain_false"])
 
+    def test_opencode_spec_uses_v2_root_jsonc_contract(self) -> None:
+        spec = host_spec("opencode")
+        self.assertEqual(spec.config_path, "opencode.jsonc")
+        self.assertEqual(spec.skill_path, ".opencode/skills/syntavra")
+        self.assertIn("opencode.jsonc", spec.project_markers)
+        self.assertIn("mcp-servers-local", spec.integration_notes)
+        row = next(item for item in IntegrationMatrix.records("host") if item["integration_id"] == "opencode")
+        self.assertIn("mcp", row["capabilities"])
+        adapters = {item.adapter_id: item for item in ADAPTERS}
+        self.assertIn("opencode.jsonc", adapters["opencode"].config_paths)
+        self.assertIn(".opencode/opencode.json", adapters["opencode"].config_paths)
+        product = next(item for item in PlatformAdapterRegistry.records() if item["host"] == "opencode")
+        self.assertIn("opencode.jsonc", product["config_candidates"])
+
 
 if __name__ == "__main__":
     unittest.main()

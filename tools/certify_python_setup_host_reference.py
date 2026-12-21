@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -143,7 +144,7 @@ def _fabric_install(repo: Path, root: Path) -> dict[str, Any]:
     after=_json("fabric verify after rollback",_run(repo,project,state,["fabric","verify-install","codex",*common],home=home),3)
     if after.get("ok") is not False or not {"missing-config","missing-skill"}.issubset(set(after.get("reasons") or [])): raise AssertionError(f"fabric post-rollback verify drift: {after}")
     rolled_again=_json("fabric rollback idempotent",_run(repo,project,state,["fabric","rollback-install",txid,*common],home=home)); missing=_error4("fabric rollback unknown",_run(repo,project,state,["fabric","rollback-install","host-missing",*common],home=home)); unsupported=_error4("fabric unsupported",_run(repo,project,state,["fabric","install","not-a-host",*common,"--dry-run"],home=home)); doctor=_json("fabric doctor",_run(repo,project,state,["fabric","doctor"],home=home))
-    with sqlite3.connect(state/"host-installations.sqlite3") as db: row=db.execute("SELECT status FROM host_install_transactions WHERE transaction_id=?",(txid,)).fetchone()
+    with closing(sqlite3.connect(state/"host-installations.sqlite3")) as db: row=db.execute("SELECT status FROM host_install_transactions WHERE transaction_id=?",(txid,)).fetchone()
     if row is None or row[0]!="rolled-back": raise AssertionError("fabric durable rollback state drift")
     return {"plan":{"host":plan["host"],"scope":plan["scope"],"mode":plan["mode"],"verified_adapter":plan["verified_adapter"]},"dry_run":{"status":dry["status"],"change_count":len(dry.get("changes") or []),"mutated_target":False},"apply":{"status":applied["status"],"verification_ok":applied["verification"]["ok"],"transaction_id_shape":txid.startswith("host-")},"verify":{"ok":verified["ok"],"reasons":verified["reasons"]},"transactions":{"count":len(transactions),"status":transactions[0]["status"]},"rollback":{"status":rolled["status"],"durable_status":row[0],"idempotent_status":rolled_again["status"]},"post_rollback_verify":{"exit":3,"ok":after["ok"],"reasons":after["reasons"]},"negative":{"missing_rollback_exit":4,"missing_rollback_error_type":missing["error"]["details"]["error"].split(":",1)[0],"unsupported_host_exit":4,"unsupported_host_error_type":unsupported["error"]["details"]["error"].split(":",1)[0]},"doctor_keys":sorted(doctor)}
 

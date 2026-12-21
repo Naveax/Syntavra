@@ -497,6 +497,14 @@ fn stage(contract: &Value, root: &Path, source_skill: &Path) -> Result<Vec<Stage
                     target.to_string_lossy()
                 )
             })?;
+            let text = if contract["host"].as_str() == Some("opencode") {
+                text.lines()
+                    .filter(|line| !line.trim_start().starts_with("//"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                text
+            };
             let value = serde_json::from_str::<Value>(&text).map_err(|error| {
                 format!(
                     "ValueError: host config is not valid JSON: {}: {error}",
@@ -513,10 +521,18 @@ fn stage(contract: &Value, root: &Path, source_skill: &Path) -> Result<Vec<Stage
         } else {
             json!({})
         };
-        let payload = canonical_bytes(&recursive_merge(&existing, &overlay(contract)))?;
+        let payload = if contract["host"].as_str() == Some("opencode") && !target.is_file() {
+            super::native_host::opencode_fresh_config_text().into_bytes()
+        } else {
+            canonical_bytes(&recursive_merge(&existing, &overlay(contract)))?
+        };
         staged.push(Staged {
             target: target.clone(),
-            kind: "json-config".to_owned(),
+            kind: if contract["host"].as_str() == Some("opencode") {
+                "jsonc-config".to_owned()
+            } else {
+                "json-config".to_owned()
+            },
             payload: Payload::Bytes(payload),
             existed: fs::symlink_metadata(&target).is_ok(),
             before_hash: digest(&target)?,
@@ -565,11 +581,64 @@ fn stage(contract: &Value, root: &Path, source_skill: &Path) -> Result<Vec<Stage
 pub(crate) fn verify(contract: &Value, root: &Path, scope: &str) -> Result<Value, String> {
     let mut reasons = Vec::<Value>::new();
     let mut details = Map::new();
+    let is_opencode = contract["host"].as_str() == Some("opencode");
     let config_path = contract["config_path"].as_str().unwrap_or_default();
     if !config_path.is_empty() {
         let target = safe_target(root, config_path)?;
         if !target.is_file() {
             reasons.push(Value::from("missing-config"));
+        } else if is_opencode {
+            match fs::read_to_string(&target) {
+                Err(_) => reasons.push(Value::from("invalid-config-json")),
+                Ok(text) => {
+                    let stripped = text
+                        .lines()
+                        .filter(|line| !line.trim_start().starts_with("//"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    match serde_json::from_str::<Value>(&stripped) {
+                        Err(_) => reasons.push(Value::from("invalid-config-json")),
+                        Ok(config) => {
+                            let entry = config
+                                .get("mcp")
+                                .and_then(|row| row.get("servers"))
+                                .and_then(|row| row.get("syntavra"));
+                            if let Some(entry) = entry {
+                                if entry.get("type").and_then(Value::as_str) != Some("local") {
+                                    reasons.push(Value::from("invalid-syntavra-mcp-type"));
+                                }
+                                let command_ok = entry
+                                    .get("command")
+                                    .and_then(Value::as_array)
+                                    .is_some_and(|values| {
+                                        values.first().and_then(Value::as_str) == Some("syntavra")
+                                    });
+                                if !command_ok {
+                                    reasons.push(Value::from("invalid-syntavra-mcp-command"));
+                                }
+                                if entry.get("disabled").and_then(Value::as_bool) == Some(true) {
+                                    reasons.push(Value::from("syntavra-mcp-disabled"));
+                                }
+                            } else {
+                                reasons.push(Value::from("missing-syntavra-mcp"));
+                            }
+                        }
+                    }
+                }
+            }
+            let lookup_order = super::native_host::opencode_config_candidates(scope);
+            details.insert(
+                "config".to_owned(),
+                json!({
+                    "path": config_path,
+                    "hash": digest(&target)?,
+                    "format": "jsonc",
+                    "schema": "opencode-v2-mcp-servers-local",
+                    "lookup_order": lookup_order,
+                    "effective": true,
+                    "legacy_mcp_servers_present": false
+                }),
+            );
         } else {
             match fs::read_to_string(&target)
                 .ok()
@@ -593,11 +662,11 @@ pub(crate) fn verify(contract: &Value, root: &Path, scope: &str) -> Result<Value
                     }
                 }
             }
+            details.insert(
+                "config".to_owned(),
+                json!({"path": config_path, "hash": digest(&target)?}),
+            );
         }
-        details.insert(
-            "config".to_owned(),
-            json!({"path": config_path, "hash": digest(&target)?}),
-        );
     }
     let skill_path = contract["skill_path"].as_str().unwrap_or_default();
     if !skill_path.is_empty() {

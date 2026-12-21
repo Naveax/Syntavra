@@ -13,6 +13,31 @@ from syntavra_runtime.zero_friction import ZeroFrictionManager
 
 
 class ZeroFrictionHostSetupV001Tests(unittest.TestCase):
+    def test_detected_opencode_project_installs_root_jsonc_and_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            config = project / "opencode.jsonc"
+            config.write_text('{"theme": "dark"}\n', encoding="utf-8")
+            manager = ZeroFrictionManager(project)
+            plan = manager.install_plan(profile="minimal")
+            self.assertIn("opencode", plan.detected_hosts)
+            self.assertIn("opencode", plan.installable_hosts)
+            result = manager.install(dry_run=False, profile="minimal")
+            self.assertTrue(result["ok"], result)
+            self.assertEqual([row["host"] for row in result["host_results"]], ["opencode"])
+            self.assertTrue(result["host_results"][0]["verification"]["ok"])
+            text = config.read_text(encoding="utf-8")
+            self.assertIn('"theme": "dark"', text)
+            self.assertIn('"mcp"', text)
+            self.assertIn('"servers"', text)
+            self.assertIn('"type": "local"', text)
+            self.assertNotIn("mcpServers", text)
+            self.assertTrue((project / ".opencode" / "skills" / "syntavra" / "SKILL.md").is_file())
+            self.assertFalse((project / ".opencode" / "opencode.json").exists())
+            doctor = manager.doctor()
+            self.assertTrue(doctor["ok"], doctor)
+            self.assertEqual(doctor["configured_hosts"], ["opencode"])
+
     def test_detected_codex_host_is_installed_and_verified(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)

@@ -226,7 +226,14 @@ fn detected_adapters() -> Vec<String> {
         (
             "opencode",
             &["opencode"],
-            &["opencode.json", "~/.config/opencode/opencode.json"],
+            &[
+                "opencode.json",
+                "opencode.jsonc",
+                ".opencode/opencode.json",
+                ".opencode/opencode.jsonc",
+                "~/.config/opencode/opencode.json",
+                "~/.config/opencode/opencode.jsonc",
+            ],
         ),
         ("cline", &[], &[".clinerules", ".vscode/mcp.json"]),
         (

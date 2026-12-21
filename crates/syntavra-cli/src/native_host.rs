@@ -117,12 +117,18 @@ fn host_specs() -> Vec<HostSpec> {
             "opencode",
             "OpenCode",
             [false, false, true, true, true, true, true, true, true, true],
-            &[".opencode", "opencode.json"],
+            &[".opencode", "opencode.json", "opencode.jsonc"],
             &[".config/opencode"],
-            ".opencode/opencode.json",
+            "opencode.jsonc",
             ".opencode/skills/syntavra",
             true,
-            &["mcp", "proxy", "stream-capture"],
+            &[
+                "mcp",
+                "mcp-servers-local",
+                "jsonc-config",
+                "proxy",
+                "stream-capture",
+            ],
         ),
         spec(
             "cursor",
@@ -832,6 +838,65 @@ pub(crate) fn all_platform_plan_contracts(project: &Path, scope: &str) -> Result
     }))
 }
 
+pub(crate) fn opencode_config_candidates(scope: &str) -> &'static [&'static str] {
+    if scope == "user" {
+        &[
+            ".config/opencode/opencode.json",
+            ".config/opencode/opencode.jsonc",
+        ]
+    } else {
+        &[
+            "opencode.json",
+            "opencode.jsonc",
+            ".opencode/opencode.json",
+            ".opencode/opencode.jsonc",
+        ]
+    }
+}
+
+pub(crate) fn opencode_skill_path(scope: &str) -> &'static str {
+    if scope == "user" {
+        ".config/opencode/skills/syntavra"
+    } else {
+        ".opencode/skills/syntavra"
+    }
+}
+
+pub(crate) fn opencode_overlay() -> Value {
+    json!({
+        "mcp": {
+            "servers": {
+                "syntavra": {
+                    "type": "local",
+                    "command": ["syntavra", "mcp"]
+                }
+            }
+        }
+    })
+}
+
+pub(crate) fn opencode_fresh_config_text() -> String {
+    "{\n  \"mcp\": {\n    \"servers\": {\n      \"syntavra\": {\n        \"type\": \"local\",\n        \"command\": [\n          \"syntavra\",\n          \"mcp\"\n        ]\n      }\n    }\n  }\n}\n".to_owned()
+}
+
+pub(crate) fn opencode_config_path(project: &Path, scope: &str) -> String {
+    let root = if scope == "user" {
+        home_path(&[]).unwrap_or_else(|_| project.to_path_buf())
+    } else {
+        project.to_path_buf()
+    };
+    for relative in opencode_config_candidates(scope) {
+        if root.join(*relative).is_file() {
+            return (*relative).to_owned();
+        }
+    }
+    if scope == "user" {
+        ".config/opencode/opencode.jsonc".to_owned()
+    } else {
+        "opencode.jsonc".to_owned()
+    }
+}
+
 pub(crate) fn fabric_install_contract(
     host: &str,
     project: &Path,
@@ -844,12 +909,15 @@ pub(crate) fn fabric_install_contract(
         .find(|spec| spec.host == normalized)
         .filter(|spec| spec.host != "generic-mcp")
         .ok_or_else(|| format!("unsupported concrete host: {host}"))?;
+    let is_opencode = active.host == "opencode";
 
     let mut overlay = Map::new();
-    overlay.insert(
-        "mcpServers".to_owned(),
-        json!({"syntavra": {"command": "syntavra", "args": ["mcp"]}}),
-    );
+    if !is_opencode {
+        overlay.insert(
+            "mcpServers".to_owned(),
+            json!({"syntavra": {"command": "syntavra", "args": ["mcp"]}}),
+        );
+    }
     if active.host == "claude-code" {
         overlay.insert(
             "statusLine".to_owned(),
@@ -870,20 +938,69 @@ pub(crate) fn fabric_install_contract(
             }),
         );
     }
+    let overlay_value = if is_opencode {
+        opencode_overlay()
+    } else {
+        Value::Object(overlay)
+    };
+    let config_path = if is_opencode {
+        opencode_config_path(project, scope)
+    } else {
+        active.config_path.clone()
+    };
+    let skill_path = if is_opencode {
+        opencode_skill_path(scope).to_owned()
+    } else {
+        active.skill_path.clone()
+    };
 
     let negotiation = negotiate_value(&normalized, true, None);
     let mut files = Vec::<Value>::new();
-    if !active.config_path.is_empty() {
-        files.push(json!({"path": active.config_path, "merge": Value::Object(overlay.clone())}));
-    }
-    if !active.skill_path.is_empty() {
-        let skill_plan_path = if active.skill_path.ends_with(".md") {
-            active.skill_path.clone()
+    if !config_path.is_empty() {
+        if is_opencode {
+            files.push(json!({
+                "path": config_path.clone(),
+                "format": "jsonc",
+                "schema": "opencode-v2-mcp-servers-local",
+                "merge": overlay_value.clone(),
+            }));
         } else {
-            format!("{}/SKILL.md", active.skill_path.trim_end_matches('/'))
+            files.push(json!({
+                "path": config_path.clone(),
+                "merge": overlay_value.clone(),
+            }));
+        }
+    }
+    if !skill_path.is_empty() {
+        let skill_plan_path = if skill_path.ends_with(".md") {
+            skill_path.clone()
+        } else {
+            format!("{}/SKILL.md", skill_path.trim_end_matches('/'))
         };
         files.push(json!({"path": skill_plan_path, "source": "bundled syntavra skill"}));
     }
+    let mut plan_capabilities = capabilities(&active);
+    if is_opencode {
+        let config_candidates = opencode_config_candidates(scope);
+        if let Some(map) = plan_capabilities.as_object_mut() {
+            map.insert("config_path".to_owned(), json!(config_path.clone()));
+            map.insert("skill_path".to_owned(), json!(skill_path.clone()));
+            map.insert("config_candidates".to_owned(), json!(config_candidates));
+        }
+    }
+    let validation = if is_opencode {
+        json!([
+            "opencode debug config --standalone",
+            "opencode mcp list --standalone",
+            "syntavra status --doctor",
+        ])
+    } else {
+        json!([
+            "syntavra doctor",
+            format!("syntavra host negotiate --host-name {}", active.host),
+            "syntavra status",
+        ])
+    };
     let plan = json!({
         "host": active.host,
         "display_name": active.display_name,
@@ -893,19 +1010,15 @@ pub(crate) fn fabric_install_contract(
         "enforced": negotiation["enforced"],
         "verified_adapter": active.verified,
         "files": files,
-        "capabilities": capabilities(&active),
-        "validation": [
-            "syntavra doctor",
-            format!("syntavra host negotiate --host-name {}", active.host),
-            "syntavra status",
-        ],
+        "capabilities": plan_capabilities,
+        "validation": validation,
     });
     Ok(json!({
         "host": active.host,
-        "config_path": active.config_path,
-        "skill_path": active.skill_path,
+        "config_path": config_path,
+        "skill_path": skill_path,
         "hooks_required": active.supports_pre_tool_hook || active.supports_post_tool_hook,
-        "overlay": Value::Object(overlay),
+        "overlay": overlay_value,
         "negotiation_installed_true": negotiate_value(&normalized, true, Some(true)),
         "negotiation_installed_false": negotiate_value(&normalized, true, Some(false)),
         "plan": plan,
