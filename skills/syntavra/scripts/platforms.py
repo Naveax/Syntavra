@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -125,6 +126,63 @@ def _merge_managed_block(path: Path, block: str, *, force: bool = False) -> dict
     return {"changed": True, "target": str(path), "mode": "managed-rule"}
 
 
+def _opencode_runtime() -> Any | None:
+    try:
+        from syntavra_runtime import host_installation
+
+        return host_installation
+    except ImportError:
+        pass
+    repository = Path(__file__).resolve().parents[3]
+    if (repository / "syntavra_runtime" / "host_installation.py").is_file():
+        if str(repository) not in sys.path:
+            sys.path.insert(0, str(repository))
+        try:
+            from syntavra_runtime import host_installation
+
+            return host_installation
+        except ImportError:
+            return None
+    return None
+
+
+def _opencode_root(scope: str, project: Path, home: Path) -> Path:
+    if scope == "user":
+        return home
+    if scope == "project":
+        return project
+    raise ValueError("scope must be project or user")
+
+
+def _merge_opencode_mcp(*, scope: str, project: Path, home: Path) -> dict[str, Any] | None:
+    runtime = _opencode_runtime()
+    if runtime is None:
+        return None
+    change = runtime.prepare_opencode_config_change(_opencode_root(scope, project, home), scope)
+    runtime.apply_prepared_opencode_config(change)
+    return {
+        "path": change["path"],
+        "relative_path": change["relative_path"],
+        "changed": change["changed"],
+        "schema": runtime.OPENCODE_MCP_SCHEMA,
+    }
+
+
+def _remove_opencode_mcp(*, scope: str, project: Path, home: Path) -> dict[str, Any] | None:
+    runtime = _opencode_runtime()
+    if runtime is None:
+        return None
+    change = runtime.prepare_opencode_config_removal(_opencode_root(scope, project, home), scope)
+    runtime.apply_prepared_opencode_removal(change)
+    return {
+        "path": change["path"],
+        "relative_path": change["relative_path"],
+        "changed": change["changed"],
+        "removed_file": change["remove_file"],
+        "schema": runtime.OPENCODE_MCP_SCHEMA,
+    }
+
+
 def install(platform_id: str, *, scope: str, project: Path, home: Path, force: bool = False, dry_run: bool = False) -> dict[str, Any]:
     item = platform_map().get(platform_id)
     if not item:
@@ -136,7 +194,12 @@ def install(platform_id: str, *, scope: str, project: Path, home: Path, force: b
         result = _copy_skill_atomic(destination, force=force)
     else:
         result = _merge_managed_block(destination, dedicated_rule(platform_id), force=force)
-    return {"platform": platform_id, "support": item["support"], "verified": item["verified"], "evidence_level": item.get("evidence_level", "DECLARED"), "verified_scope": item.get("verified_scope", "none"), **result}
+    response = {"platform": platform_id, "support": item["support"], "verified": item["verified"], "evidence_level": item.get("evidence_level", "DECLARED"), "verified_scope": item.get("verified_scope", "none"), **result}
+    if platform_id == "opencode":
+        mcp_config = _merge_opencode_mcp(scope=scope, project=project, home=home)
+        if mcp_config is not None:
+            response["mcp_config"] = mcp_config
+    return response
 
 
 def uninstall(platform_id: str, *, scope: str, project: Path, home: Path) -> dict[str, Any]:
@@ -147,8 +210,14 @@ def uninstall(platform_id: str, *, scope: str, project: Path, home: Path) -> dic
     if item["support"] == "native":
         if destination.exists():
             shutil.rmtree(destination)
-            return {"platform": platform_id, "changed": True, "target": str(destination)}
-        return {"platform": platform_id, "changed": False, "target": str(destination)}
+            result = {"platform": platform_id, "changed": True, "target": str(destination)}
+        else:
+            result = {"platform": platform_id, "changed": False, "target": str(destination)}
+        if platform_id == "opencode":
+            mcp_config = _remove_opencode_mcp(scope=scope, project=project, home=home)
+            if mcp_config is not None:
+                result["mcp_config"] = mcp_config
+        return result
     if not destination.exists():
         return {"platform": platform_id, "changed": False, "target": str(destination)}
     existing = destination.read_text(encoding="utf-8")

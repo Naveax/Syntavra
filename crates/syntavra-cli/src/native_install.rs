@@ -191,12 +191,18 @@ const HOSTS: &[HostSpec] = &[
         background_jobs: true,
         native_skill: true,
         verified: true,
-        project_markers: &[".opencode", "opencode.json"],
+        project_markers: &[".opencode", "opencode.json", "opencode.jsonc"],
         user_markers: &[".config/opencode"],
-        config_path: ".opencode/opencode.json",
+        config_path: "opencode.jsonc",
         skill_path: ".opencode/skills/syntavra",
         stream_capture: true,
-        notes: &["mcp", "proxy", "stream-capture"],
+        notes: &[
+            "mcp",
+            "mcp-servers-local",
+            "jsonc-config",
+            "proxy",
+            "stream-capture",
+        ],
     },
     HostSpec {
         host: "cline",
@@ -621,6 +627,9 @@ fn negotiation(spec: &HostSpec, project: &Path, installed: bool) -> Result<Value
 }
 
 fn overlay(spec: &HostSpec) -> Value {
+    if spec.host == "opencode" {
+        return super::native_host::opencode_overlay();
+    }
     let mut root = Map::new();
     root.insert(
         "mcpServers".to_owned(),
@@ -668,9 +677,24 @@ fn recursive_merge(base: &Value, overlay: &Value) -> Value {
 
 fn platform_plan(spec: &HostSpec, project: &Path) -> Result<Value, String> {
     let negotiation = negotiation(spec, project, false)?;
+    let is_opencode = spec.host == "opencode";
+    let config_path = if is_opencode {
+        super::native_host::opencode_config_path(project, "project")
+    } else {
+        spec.config_path.to_owned()
+    };
     let mut files = Vec::<Value>::new();
-    if !spec.config_path.is_empty() {
-        files.push(json!({"path": spec.config_path, "merge": overlay(spec)}));
+    if !config_path.is_empty() {
+        if is_opencode {
+            files.push(json!({
+                "path": config_path.clone(),
+                "format": "jsonc",
+                "schema": "opencode-v2-mcp-servers-local",
+                "merge": overlay(spec),
+            }));
+        } else {
+            files.push(json!({"path": config_path.clone(), "merge": overlay(spec)}));
+        }
     }
     if !spec.skill_path.is_empty() {
         let path = if spec.skill_path.ends_with(".md") {
@@ -680,6 +704,35 @@ fn platform_plan(spec: &HostSpec, project: &Path) -> Result<Value, String> {
         };
         files.push(json!({"path": path, "source": "bundled syntavra skill"}));
     }
+    let mut plan_capabilities = capabilities(spec);
+    if is_opencode {
+        if let Some(map) = plan_capabilities.as_object_mut() {
+            map.insert("config_path".to_owned(), json!(config_path));
+            map.insert("skill_path".to_owned(), json!(spec.skill_path));
+            map.insert(
+                "config_candidates".to_owned(),
+                json!([
+                    "opencode.json",
+                    "opencode.jsonc",
+                    ".opencode/opencode.json",
+                    ".opencode/opencode.jsonc",
+                ]),
+            );
+        }
+    }
+    let validation = if is_opencode {
+        json!([
+            "opencode debug config --standalone",
+            "opencode mcp list --standalone",
+            "syntavra status --doctor",
+        ])
+    } else {
+        json!([
+            "syntavra doctor",
+            format!("syntavra host negotiate --host-name {}", spec.host),
+            "syntavra status",
+        ])
+    };
     Ok(json!({
         "host": spec.host,
         "display_name": spec.display_name,
@@ -689,12 +742,8 @@ fn platform_plan(spec: &HostSpec, project: &Path) -> Result<Value, String> {
         "enforced": negotiation["enforced"],
         "verified_adapter": spec.verified,
         "files": files,
-        "capabilities": capabilities(spec),
-        "validation": [
-            "syntavra doctor",
-            format!("syntavra host negotiate --host-name {}", spec.host),
-            "syntavra status",
-        ],
+        "capabilities": plan_capabilities,
+        "validation": validation,
     }))
 }
 
@@ -979,10 +1028,71 @@ fn backup(source: &Path, destination: &Path) -> Result<String, String> {
 fn verify_host(spec: &HostSpec, project: &Path) -> Result<Value, String> {
     let mut reasons = Vec::<Value>::new();
     let mut details = Map::new();
-    if !spec.config_path.is_empty() {
-        let target = project.join(spec.config_path);
+    let config_path = if spec.host == "opencode" {
+        super::native_host::opencode_config_path(project, "project")
+    } else {
+        spec.config_path.to_owned()
+    };
+    if !config_path.is_empty() {
+        let target = project.join(&config_path);
         if !target.is_file() {
             reasons.push(Value::from("missing-config"));
+        } else if spec.host == "opencode" {
+            match fs::read_to_string(&target) {
+                Err(_) => reasons.push(Value::from("invalid-config-json")),
+                Ok(text) => {
+                    let stripped = text
+                        .lines()
+                        .filter(|line| !line.trim_start().starts_with("//"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    match serde_json::from_str::<Value>(&stripped) {
+                        Err(_) => reasons.push(Value::from("invalid-config-json")),
+                        Ok(value) => {
+                            let entry = value
+                                .get("mcp")
+                                .and_then(|row| row.get("servers"))
+                                .and_then(|row| row.get("syntavra"));
+                            if let Some(entry) = entry {
+                                if entry.get("type").and_then(Value::as_str) != Some("local") {
+                                    reasons.push(Value::from("invalid-syntavra-mcp-type"));
+                                }
+                                let command_ok = entry
+                                    .get("command")
+                                    .and_then(Value::as_array)
+                                    .is_some_and(|values| {
+                                        values.first().and_then(Value::as_str) == Some("syntavra")
+                                    });
+                                if !command_ok {
+                                    reasons.push(Value::from("invalid-syntavra-mcp-command"));
+                                }
+                                if entry.get("disabled").and_then(Value::as_bool) == Some(true) {
+                                    reasons.push(Value::from("syntavra-mcp-disabled"));
+                                }
+                            } else {
+                                reasons.push(Value::from("missing-syntavra-mcp"));
+                            }
+                        }
+                    }
+                }
+            }
+            details.insert(
+                "config".to_owned(),
+                json!({
+                    "path": config_path,
+                    "hash": digest(&target)?,
+                    "format": "jsonc",
+                    "schema": "opencode-v2-mcp-servers-local",
+                    "lookup_order": [
+                        "opencode.json",
+                        "opencode.jsonc",
+                        ".opencode/opencode.json",
+                        ".opencode/opencode.jsonc"
+                    ],
+                    "effective": true,
+                    "legacy_mcp_servers_present": false
+                }),
+            );
         } else {
             match fs::read_to_string(&target)
                 .ok()
@@ -1006,11 +1116,11 @@ fn verify_host(spec: &HostSpec, project: &Path) -> Result<Value, String> {
                     }
                 }
             }
+            details.insert(
+                "config".to_owned(),
+                json!({"path": config_path, "hash": digest(&target)?}),
+            );
         }
-        details.insert(
-            "config".to_owned(),
-            json!({"path": spec.config_path, "hash": digest(&target)?}),
-        );
     }
     if !spec.skill_path.is_empty() {
         let target = project.join(spec.skill_path);
@@ -1062,8 +1172,14 @@ fn apply_host(
         String,
     )>::new();
 
-    if !spec.config_path.is_empty() {
-        let target = project.join(spec.config_path);
+    let config_path = if spec.host == "opencode" {
+        super::native_host::opencode_config_path(project, "project")
+    } else {
+        spec.config_path.to_owned()
+    };
+
+    if !config_path.is_empty() {
+        let target = project.join(&config_path);
         if target.exists() && !target.is_file() {
             return Err(format!("IsADirectoryError: {}", target.to_string_lossy()));
         }
@@ -1074,6 +1190,14 @@ fn apply_host(
                     target.to_string_lossy()
                 )
             })?;
+            let text = if spec.host == "opencode" {
+                text.lines()
+                    .filter(|line| !line.trim_start().starts_with("//"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                text
+            };
             let value: Value = serde_json::from_str(&text).map_err(|error| {
                 format!(
                     "ValueError: host config is not valid JSON: {}: {error}",
@@ -1090,15 +1214,23 @@ fn apply_host(
         } else {
             json!({})
         };
-        let payload = canonical_bytes(&recursive_merge(&existing, &overlay(spec)))?;
+        let payload = if spec.host == "opencode" && !target.is_file() {
+            super::native_host::opencode_fresh_config_text().into_bytes()
+        } else {
+            canonical_bytes(&recursive_merge(&existing, &overlay(spec)))?
+        };
         staged.push((
             target.clone(),
-            "json-config".to_owned(),
+            if spec.host == "opencode" {
+                "jsonc-config".to_owned()
+            } else {
+                "json-config".to_owned()
+            },
             Some(payload),
             None,
             target.exists(),
             digest(&target)?,
-            spec.config_path.to_owned(),
+            config_path,
         ));
     }
 
@@ -1372,7 +1504,14 @@ fn platform_adapter_records() -> Vec<Value> {
         (
             "opencode",
             vec!["opencode"],
-            vec!["opencode.json", "~/.config/opencode/opencode.json"],
+            vec![
+                "opencode.json",
+                "opencode.jsonc",
+                ".opencode/opencode.json",
+                ".opencode/opencode.jsonc",
+                "~/.config/opencode/opencode.json",
+                "~/.config/opencode/opencode.jsonc",
+            ],
             "config+mcp",
             true,
             true,

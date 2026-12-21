@@ -97,7 +97,10 @@ fn project_markers() -> &'static [(&'static str, &'static [&'static str])] {
         ("gemini-cli", &[".gemini", "gemini-extension.json"]),
         ("kiro", &[".kiro"]),
         ("openclaw", &[".openclaw", "openclaw.json"]),
-        ("opencode", &[".opencode", "opencode.json"]),
+        (
+            "opencode",
+            &[".opencode", "opencode.json", "opencode.jsonc"],
+        ),
         ("pi", &[".pi"]),
         ("omp", &[".omp"]),
         ("qwen-code", &[".qwen"]),

@@ -587,7 +587,7 @@ def build_parser() -> argparse.ArgumentParser:
     hook.add_argument("--payload")
     hook.set_defaults(func=command_hook)
 
-    mcp = sub.add_parser("mcp"); mcp.add_argument("action", choices=("serve",), default="serve"); mcp.set_defaults(func=command_mcp)
+    mcp = sub.add_parser("mcp"); mcp.add_argument("action", nargs="?", choices=("serve",), default="serve"); mcp.set_defaults(func=command_mcp)
 
     sandbox = sub.add_parser("sandbox")
     ss = sandbox.add_subparsers(dest="action", required=True)
