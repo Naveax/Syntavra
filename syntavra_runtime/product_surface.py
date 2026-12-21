@@ -64,7 +64,7 @@ PLATFORM_ADAPTERS: tuple[PlatformAdapter, ...] = (
     PlatformAdapter("jetbrains-copilot", (), (".idea/ai-assistant.xml", ".github/copilot-instructions.md"), "instructions+mcp", True, False, False),
     PlatformAdapter("cursor", ("cursor",), (".cursor/rules/syntavra.mdc", ".cursor/mcp.json"), "rules+mcp", True, False, True, "primary-certification-target"),
     PlatformAdapter("windsurf", ("windsurf",), (".windsurfrules", ".codeium/windsurf/mcp_config.json"), "rules+mcp", True, False, True),
-    PlatformAdapter("opencode", ("opencode",), ("opencode.json", "~/.config/opencode/opencode.json"), "config+mcp", True, True, True),
+    PlatformAdapter("opencode", ("opencode",), ("opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc", "~/.config/opencode/opencode.json", "~/.config/opencode/opencode.jsonc"), "config+mcp", True, True, True),
     PlatformAdapter("cline", (), (".clinerules", ".vscode/mcp.json"), "rules+mcp", True, False, True),
     PlatformAdapter("roo-code", (), (".roo/rules/syntavra.md", ".vscode/mcp.json"), "rules+mcp", True, False, True),
     PlatformAdapter("qwen-code", ("qwen", "qwen-code"), ("QWEN.md", "~/.qwen/settings.json"), "agents+mcp", True, False, True),

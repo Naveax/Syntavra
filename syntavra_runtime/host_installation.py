@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -26,6 +27,600 @@ from .util import canonical_json, sha256_bytes
 
 _TEXT_BEGIN = "<!-- SYNTAVRA:BEGIN managed-host-integration -->"
 _TEXT_END = "<!-- SYNTAVRA:END managed-host-integration -->"
+
+# OpenCode v2.6.0 resolves its project write target in this exact order and uses
+# the first existing file; a fresh project defaults to root ``opencode.jsonc``.
+# Source evidence: ``opencode mcp add`` / Config.resolveConfigPath in v2.6.0.
+OPENCODE_PROJECT_CONFIG_CANDIDATES: tuple[str, ...] = (
+    "opencode.json",
+    "opencode.jsonc",
+    ".opencode/opencode.json",
+    ".opencode/opencode.jsonc",
+)
+OPENCODE_FRESH_PROJECT_CONFIG = "opencode.jsonc"
+OPENCODE_USER_CONFIG_CANDIDATES: tuple[str, ...] = (
+    ".config/opencode/opencode.json",
+    ".config/opencode/opencode.jsonc",
+)
+OPENCODE_FRESH_USER_CONFIG = ".config/opencode/opencode.jsonc"
+OPENCODE_PROJECT_SKILL_PATH = ".opencode/skills/syntavra"
+OPENCODE_USER_SKILL_PATH = ".config/opencode/skills/syntavra"
+OPENCODE_MCP_SCHEMA = "opencode-v2-mcp-servers-local"
+OPENCODE_JSONC_FALLBACK_NOTE = (
+    "// Syntavra updated this OpenCode JSONC file; inline comments were not "
+    "preserved. Existing keys were kept.\n"
+)
+
+
+def opencode_mcp_entry() -> dict[str, Any]:
+    """Return the canonical OpenCode v2 local MCP entry for Syntavra."""
+
+    return {"type": "local", "command": ["syntavra", "mcp"]}
+
+
+def opencode_mcp_overlay() -> dict[str, Any]:
+    return {"mcp": {"servers": {"syntavra": opencode_mcp_entry()}}}
+
+
+def opencode_config_candidates(scope: str) -> tuple[str, ...]:
+    if scope == "user":
+        return OPENCODE_USER_CONFIG_CANDIDATES
+    if scope == "project":
+        return OPENCODE_PROJECT_CONFIG_CANDIDATES
+    raise ValueError("scope must be project or user")
+
+
+def opencode_fresh_config_path(scope: str) -> str:
+    return OPENCODE_FRESH_USER_CONFIG if scope == "user" else OPENCODE_FRESH_PROJECT_CONFIG
+
+
+def opencode_effective_config_path(root: Path, scope: str) -> str:
+    """Return the first existing OpenCode config in v2 lookup order or the fresh default."""
+
+    for relative in opencode_config_candidates(scope):
+        candidate = root / relative
+        if candidate.is_file():
+            return relative
+    return opencode_fresh_config_path(scope)
+
+
+def opencode_skill_path(scope: str) -> str:
+    if scope == "user":
+        return OPENCODE_USER_SKILL_PATH
+    if scope == "project":
+        return OPENCODE_PROJECT_SKILL_PATH
+    raise ValueError("scope must be project or user")
+
+
+class _JsoncFormatError(ValueError):
+    pass
+
+
+@dataclass
+class _JsoncMember:
+    key: str
+    key_start: int
+    key_end: int
+    value_start: int
+    value_end: int
+    node: Any
+
+
+@dataclass
+class _JsoncObject:
+    start: int
+    end: int
+    members: list[_JsoncMember]
+
+    def member(self, key: str) -> _JsoncMember | None:
+        for member in self.members:
+            if member.key == key:
+                return member
+        return None
+
+
+def _skip_jsonc_space(text: str, index: int) -> int:
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in " \t\r\n":
+            index += 1
+            continue
+        if char == "/" and index + 1 < length:
+            following = text[index + 1]
+            if following == "/":
+                index += 2
+                while index < length and text[index] not in "\r\n":
+                    index += 1
+                continue
+            if following == "*":
+                end = text.find("*/", index + 2)
+                if end < 0:
+                    raise _JsoncFormatError("unterminated block comment")
+                index = end + 2
+                continue
+        break
+    return index
+
+
+def _scan_jsonc_string(text: str, index: int) -> int:
+    if index >= len(text) or text[index] != '"':
+        raise _JsoncFormatError("expected string")
+    index += 1
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == '"':
+            return index + 1
+        index += 1
+    raise _JsoncFormatError("unterminated string")
+
+
+def _strip_jsonc(text: str) -> str:
+    source = text[1:] if text.startswith("\ufeff") else text
+    output: list[str] = []
+    index = 0
+    length = len(source)
+    while index < length:
+        char = source[index]
+        if char == '"':
+            end = _scan_jsonc_string(source, index)
+            output.append(source[index:end])
+            index = end
+            continue
+        if char == "/" and index + 1 < length:
+            following = source[index + 1]
+            if following == "/":
+                index += 2
+                while index < length and source[index] not in "\r\n":
+                    index += 1
+                output.append(" ")
+                continue
+            if following == "*":
+                end = source.find("*/", index + 2)
+                if end < 0:
+                    raise _JsoncFormatError("unterminated block comment")
+                newlines = "\n" * source.count("\n", index, end + 2)
+                output.append(newlines or " ")
+                index = end + 2
+                continue
+        if char == ",":
+            look = _skip_jsonc_space(source, index + 1)
+            if look < length and source[look] in "}]":
+                output.append(" ")
+                index += 1
+                continue
+        output.append(char)
+        index += 1
+    return "".join(output)
+
+
+def parse_jsonc(text: str) -> Any:
+    """Parse JSONC (comments and trailing commas) into standard Python values."""
+
+    if not isinstance(text, str):
+        raise TypeError("JSONC document must be text")
+    try:
+        cleaned = _strip_jsonc(text)
+        if not cleaned.strip():
+            raise _JsoncFormatError("empty JSONC document")
+        return json.loads(cleaned)
+    except _JsoncFormatError as exc:
+        raise ValueError(str(exc)) from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def _parse_jsonc_value(text: str, index: int) -> tuple[Any, int]:
+    length = len(text)
+    if index >= length:
+        raise _JsoncFormatError("unexpected end of document")
+    char = text[index]
+    if char == "{":
+        start = index
+        index += 1
+        members: list[_JsoncMember] = []
+        while True:
+            index = _skip_jsonc_space(text, index)
+            if index >= length:
+                raise _JsoncFormatError("unterminated object")
+            if text[index] == "}":
+                return _JsoncObject(start, index + 1, members), index + 1
+            if text[index] == ",":
+                index += 1
+                continue
+            key_start = index
+            key_end = _scan_jsonc_string(text, index)
+            try:
+                key = json.loads(text[key_start:key_end])
+            except json.JSONDecodeError as exc:
+                raise _JsoncFormatError(str(exc)) from exc
+            index = _skip_jsonc_space(text, key_end)
+            if index >= length or text[index] != ":":
+                raise _JsoncFormatError("expected ':' in object")
+            value_start = _skip_jsonc_space(text, index + 1)
+            node, value_end = _parse_jsonc_value(text, value_start)
+            members.append(_JsoncMember(str(key), key_start, key_end, value_start, value_end, node))
+            index = value_end
+    if char == "[":
+        index += 1
+        while True:
+            index = _skip_jsonc_space(text, index)
+            if index >= length:
+                raise _JsoncFormatError("unterminated array")
+            if text[index] == "]":
+                return None, index + 1
+            if text[index] == ",":
+                index += 1
+                continue
+            _, index = _parse_jsonc_value(text, index)
+    if char == '"':
+        return None, _scan_jsonc_string(text, index)
+    start = index
+    while index < length:
+        current = text[index]
+        if current in " \t\r\n,}]":
+            break
+        if current == "/" and index + 1 < length and text[index + 1] in "/*":
+            break
+        index += 1
+    if index == start:
+        raise _JsoncFormatError(f"unexpected character at offset {start}")
+    return None, index
+
+
+def _parse_jsonc_structure(text: str) -> Any:
+    source = text[1:] if text.startswith("\ufeff") else text
+    index = _skip_jsonc_space(source, 0)
+    node, end = _parse_jsonc_value(source, index)
+    end = _skip_jsonc_space(source, end)
+    if end != len(source):
+        raise _JsoncFormatError("unexpected trailing content")
+    return node
+
+
+def _pretty_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def _indent_json_block(value: Any, indent: str) -> str:
+    return _pretty_json(value).replace("\n", "\n" + indent)
+
+
+def _apply_text_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
+    result = text
+    for start, end, replacement in sorted(edits, key=lambda item: item[0], reverse=True):
+        result = result[:start] + replacement + result[end:]
+    return result
+
+
+def _line_start(text: str, offset: int) -> int:
+    return text.rfind("\n", 0, offset) + 1
+
+
+def _line_prefix(text: str, offset: int) -> str:
+    return text[_line_start(text, offset):offset]
+
+
+def _member_indent(text: str, member: _JsoncMember, parent_indent: str) -> str:
+    prefix = _line_prefix(text, member.key_start)
+    if prefix.strip() == "":
+        return prefix
+    return parent_indent + "  "
+
+
+def _has_trailing_comma(text: str, last: _JsoncMember) -> bool:
+    look = _skip_jsonc_space(text, last.value_end)
+    return look < len(text) and text[look] == ","
+
+
+def _insert_jsonc_member(text: str, obj: _JsoncObject, key: str, value: Any, parent_indent: str) -> str:
+    close_brace = obj.end - 1
+    close_line_start = _line_start(text, close_brace)
+    close_prefix = text[close_line_start:close_brace]
+    close_on_own_line = close_prefix.strip() == ""
+    close_indent = close_prefix if close_on_own_line else parent_indent
+    if obj.members:
+        member_indent = _member_indent(text, obj.members[-1], parent_indent)
+        if not member_indent:
+            member_indent = parent_indent + "  "
+    else:
+        member_indent = (close_indent if close_on_own_line else parent_indent) + "  "
+    member_text = f"{member_indent}{json.dumps(key, ensure_ascii=False)}: {_indent_json_block(value, member_indent)}"
+    edits: list[tuple[int, int, str]] = []
+    needs_comma = bool(obj.members) and not _has_trailing_comma(text, obj.members[-1])
+    if close_on_own_line:
+        if needs_comma:
+            value_end = obj.members[-1].value_end
+            edits.append((value_end, value_end, ","))
+        edits.append((close_line_start, close_line_start, member_text + "\n"))
+    else:
+        prefix = ""
+        if needs_comma:
+            value_end = obj.members[-1].value_end
+            if value_end == close_brace:
+                prefix = ","
+            else:
+                edits.append((value_end, value_end, ","))
+        edits.append((close_brace, close_brace, prefix + "\n" + member_text + "\n" + close_indent))
+    return _apply_text_edits(text, edits)
+
+
+def _replace_jsonc_value(text: str, member: _JsoncMember, value: Any, parent_indent: str) -> str:
+    member_indent = _member_indent(text, member, parent_indent)
+    rendered = _indent_json_block(value, member_indent)
+    return text[:member.value_start] + rendered + text[member.value_end:]
+
+
+def _jsonc_has_comments(text: str) -> bool:
+    source = text[1:] if text.startswith("\ufeff") else text
+    index = 0
+    length = len(source)
+    while index < length:
+        char = source[index]
+        if char == '"':
+            try:
+                index = _scan_jsonc_string(source, index)
+            except _JsoncFormatError:
+                return False
+            continue
+        if char == "/" and index + 1 < length and source[index + 1] in "/*":
+            return True
+        index += 1
+    return False
+
+
+def _expected_opencode_config(existing: Mapping[str, Any], entry: Mapping[str, Any]) -> dict[str, Any]:
+    merged = copy.deepcopy(dict(existing))
+    mcp = merged.get("mcp")
+    if not isinstance(mcp, dict):
+        mcp = {}
+    servers = mcp.get("servers")
+    if not isinstance(servers, dict):
+        servers = {}
+    servers["syntavra"] = copy.deepcopy(dict(entry))
+    mcp["servers"] = servers
+    merged["mcp"] = mcp
+    return merged
+
+
+def _apply_entry_to_opencode_structure(text: str, root_node: Any, entry: dict[str, Any]) -> str | None:
+    if not isinstance(root_node, _JsoncObject):
+        return None
+    mcp_member = root_node.member("mcp")
+    if mcp_member is None:
+        return _insert_jsonc_member(text, root_node, "mcp", {"servers": {"syntavra": entry}}, "")
+    if not isinstance(mcp_member.node, _JsoncObject):
+        return None
+    mcp_indent = _member_indent(text, mcp_member, "")
+    servers_member = mcp_member.node.member("servers")
+    if servers_member is None:
+        return _insert_jsonc_member(text, mcp_member.node, "servers", {"syntavra": entry}, mcp_indent)
+    if not isinstance(servers_member.node, _JsoncObject):
+        return None
+    servers_indent = _member_indent(text, servers_member, mcp_indent)
+    syntavra_member = servers_member.node.member("syntavra")
+    if syntavra_member is None:
+        return _insert_jsonc_member(text, servers_member.node, "syntavra", entry, servers_indent)
+    return _replace_jsonc_value(text, syntavra_member, entry, servers_indent)
+
+
+def render_opencode_config(existing_text: str | None) -> str:
+    """Return OpenCode v2 JSONC text with ``mcp.servers.syntavra`` merged in.
+
+    Existing keys and values are preserved. When the existing document is JSONC
+    with comments, targeted edits keep comments intact; if in-place editing cannot
+    be proven safe, the document is rewritten as valid JSONC with a leading note.
+    """
+
+    entry = opencode_mcp_entry()
+    if existing_text is None:
+        return _pretty_json(opencode_mcp_overlay()) + "\n"
+    normalized = existing_text[1:] if existing_text.startswith("\ufeff") else existing_text
+    parsed = parse_jsonc(normalized)
+    if not isinstance(parsed, Mapping):
+        raise ValueError("host config root must be an object")
+    existing = dict(parsed)
+    if "mcp" in existing:
+        if not isinstance(existing["mcp"], Mapping):
+            raise ValueError("host config key 'mcp' must be an object")
+        mcp_value = existing["mcp"]
+        if "servers" in mcp_value and not isinstance(mcp_value["servers"], Mapping):
+            raise ValueError("host config key 'mcp.servers' must be an object")
+        servers_value = mcp_value.get("servers")
+        current = servers_value.get("syntavra") if isinstance(servers_value, Mapping) else None
+    else:
+        current = None
+    if current == entry:
+        return normalized
+    expected = _expected_opencode_config(existing, entry)
+    edited: str | None = None
+    try:
+        root_node = _parse_jsonc_structure(normalized)
+        edited = _apply_entry_to_opencode_structure(normalized, root_node, entry)
+        if edited is not None and parse_jsonc(edited) != expected:
+            edited = None
+    except (TypeError, ValueError):
+        edited = None
+    if edited is not None:
+        return edited if edited.endswith("\n") else edited + "\n"
+    note = OPENCODE_JSONC_FALLBACK_NOTE if _jsonc_has_comments(normalized) else ""
+    return note + json.dumps(expected, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
+
+def render_opencode_config_without_syntavra(existing_text: str) -> str | None:
+    """Remove Syntavra's OpenCode MCP entry; return None when the config becomes empty."""
+
+    normalized = existing_text[1:] if existing_text.startswith("\ufeff") else existing_text
+    parsed = parse_jsonc(normalized)
+    if not isinstance(parsed, Mapping):
+        raise ValueError("host config root must be an object")
+    existing = copy.deepcopy(dict(parsed))
+    mcp = existing.get("mcp")
+    servers = mcp.get("servers") if isinstance(mcp, Mapping) else None
+    if not isinstance(mcp, dict) or not isinstance(servers, dict) or "syntavra" not in servers:
+        return normalized if normalized.endswith("\n") else normalized + "\n"
+    del servers["syntavra"]
+    if not servers:
+        del mcp["servers"]
+    if not mcp:
+        del existing["mcp"]
+    if not existing:
+        return None
+    note = OPENCODE_JSONC_FALLBACK_NOTE if _jsonc_has_comments(normalized) else ""
+    return note + json.dumps(existing, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
+
+def is_syntavra_mcp_command(command: Any) -> bool:
+    """Accept installed ``syntavra mcp`` and documented equivalent command forms."""
+
+    if not isinstance(command, (list, tuple)) or not command:
+        return False
+    argv = [str(item) for item in command]
+    if any(not item.strip() for item in argv):
+        return False
+    head = argv[0].replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    for suffix in (".exe", ".cmd", ".bat", ".com"):
+        if head.endswith(suffix):
+            head = head[: -len(suffix)]
+            break
+    rest = [item.casefold() for item in argv[1:]]
+    if head == "syntavra":
+        return "mcp" in rest
+    if head in {"python", "pythonw", "py", "python3"} or head.startswith("python3."):
+        for index, token in enumerate(argv[1:], start=1):
+            if token == "-m" and index + 1 < len(argv):
+                module = argv[index + 1].casefold()
+                if module in {"syntavra_runtime", "syntavra_runtime.engine_entry", "syntavra_runtime.cli"}:
+                    return "mcp" in [item.casefold() for item in argv[index + 2:]]
+        return False
+    if head in {"engine_entry.py", "mcp_server.py"}:
+        return head == "mcp_server.py" or "mcp" in rest
+    return False
+
+
+def opencode_config_reasons(text: str) -> list[str]:
+    try:
+        config = parse_jsonc(text)
+    except (TypeError, ValueError):
+        return ["invalid-config-json"]
+    if not isinstance(config, Mapping):
+        return ["invalid-config-json"]
+    mcp = config.get("mcp")
+    servers = mcp.get("servers") if isinstance(mcp, Mapping) else None
+    entry = servers.get("syntavra") if isinstance(servers, Mapping) else None
+    if not isinstance(entry, Mapping):
+        return ["missing-syntavra-mcp"]
+    reasons: list[str] = []
+    if entry.get("type") != "local":
+        reasons.append("invalid-syntavra-mcp-type")
+    command = entry.get("command")
+    if not isinstance(command, list) or not is_syntavra_mcp_command(command):
+        reasons.append("invalid-syntavra-mcp-command")
+    if entry.get("disabled") is True:
+        reasons.append("syntavra-mcp-disabled")
+    return reasons
+
+
+def prepare_opencode_config_change(root: Path, scope: str = "project") -> dict[str, Any]:
+    """Validate/merge OpenCode config in memory without writing (for tool wrappers)."""
+
+    relative = opencode_effective_config_path(root, scope)
+    target = root / relative
+    if target.exists() and not target.is_file():
+        raise IsADirectoryError(target)
+    existed = target.is_file()
+    before_text: str | None = None
+    if existed:
+        try:
+            before_text = target.read_text(encoding="utf-8", errors="strict")
+        except UnicodeError as exc:
+            raise ValueError(f"host config is not valid UTF-8: {target}: {exc}") from exc
+    try:
+        after_text = render_opencode_config(before_text)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"host config is not valid JSON/JSONC: {target}: {exc}") from exc
+    return {
+        "path": str(target),
+        "relative_path": relative,
+        "existed": existed,
+        "before_text": before_text,
+        "after_text": after_text,
+        "changed": after_text != before_text,
+    }
+
+
+def apply_prepared_opencode_config(change: Mapping[str, Any]) -> None:
+    if not change.get("changed"):
+        return
+    HostInstallationManager._atomic_file(Path(str(change["path"])), str(change["after_text"]).encode("utf-8"))
+
+
+def restore_opencode_config(change: Mapping[str, Any]) -> None:
+    target = Path(str(change["path"]))
+    if change.get("existed"):
+        HostInstallationManager._atomic_file(target, str(change["before_text"]).encode("utf-8"))
+    else:
+        target.unlink(missing_ok=True)
+
+
+def prepare_opencode_config_removal(root: Path, scope: str = "project") -> dict[str, Any]:
+    for relative in opencode_config_candidates(scope):
+        target = root / relative
+        if target.is_file():
+            before_text = target.read_text(encoding="utf-8", errors="strict")
+            try:
+                after_text = render_opencode_config_without_syntavra(before_text)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"host config is not valid JSON/JSONC: {target}: {exc}") from exc
+            return {
+                "path": str(target),
+                "relative_path": relative,
+                "existed": True,
+                "before_text": before_text,
+                "after_text": after_text,
+                "remove_file": after_text is None,
+                "changed": after_text != before_text,
+            }
+    return {"path": "", "relative_path": "", "existed": False, "before_text": None, "after_text": None, "remove_file": False, "changed": False}
+
+
+def apply_prepared_opencode_removal(change: Mapping[str, Any]) -> None:
+    if not change.get("existed"):
+        return
+    target = Path(str(change["path"]))
+    if change.get("remove_file"):
+        target.unlink(missing_ok=True)
+        return
+    if change.get("changed"):
+        HostInstallationManager._atomic_file(target, str(change["after_text"]).encode("utf-8"))
+
+
+def restore_prepared_opencode_removal(change: Mapping[str, Any]) -> None:
+    if not change.get("existed"):
+        return
+    HostInstallationManager._atomic_file(Path(str(change["path"])), str(change["before_text"]).encode("utf-8"))
+
+
+def opencode_config_status(root: Path, scope: str = "project") -> dict[str, Any]:
+    relative = opencode_effective_config_path(root, scope)
+    target = root / relative
+    if not target.is_file():
+        return {"configured": False, "path": "", "relative_path": relative, "reasons": ["missing-config"]}
+    try:
+        text = target.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeError):
+        return {"configured": False, "path": str(target), "relative_path": relative, "reasons": ["invalid-config-json"]}
+    reasons = opencode_config_reasons(text)
+    return {
+        "configured": not reasons,
+        "path": str(target),
+        "relative_path": relative,
+        "reasons": reasons,
+    }
 
 
 @dataclass(frozen=True)
@@ -77,8 +672,10 @@ class HostInstallationManager:
     """Atomic, reversible installer for Syntavra host integrations.
 
     Every write is staged, backed up, recorded in SQLite and rolled back on partial
-    failure. Codex is handled through its current TOML/Agent-Skill contract; older
-    JSON hosts continue to use recursive merge semantics.
+    failure. Codex is handled through its current TOML/Agent-Skill contract, OpenCode
+    through its v2 effective JSONC config (``mcp.servers.<name>`` local schema) and
+    native Agent Skill directory, and older JSON hosts continue to use recursive
+    merge semantics.
     """
 
     def __init__(
@@ -311,10 +908,52 @@ class HostInstallationManager:
         spec = host_spec(host)
         if host == "codex":
             return CODEX_CONFIG_PATH, CODEX_SKILL_PATH
+        if host == "opencode":
+            return OPENCODE_FRESH_PROJECT_CONFIG, OPENCODE_PROJECT_SKILL_PATH
         return spec.config_path, spec.skill_path
+
+    def _opencode_paths(self, root: Path, scope: str) -> tuple[str, str]:
+        return opencode_effective_config_path(root, scope), opencode_skill_path(scope)
+
+    def _plan_opencode(self, *, scope: str) -> dict[str, Any]:
+        root = self._root(scope)
+        spec = host_spec("opencode")
+        config_path, skill_path = self._opencode_paths(root, scope)
+        negotiation = negotiate("opencode")
+        return {
+            "host": "opencode",
+            "display_name": spec.display_name,
+            "scope": scope,
+            "project": str(self.project),
+            "mode": negotiation["mode"],
+            "enforced": negotiation["enforced"],
+            "verified_adapter": spec.verified,
+            "files": [
+                {
+                    "path": config_path,
+                    "format": "jsonc",
+                    "schema": OPENCODE_MCP_SCHEMA,
+                    "merge": opencode_mcp_overlay(),
+                },
+                {"path": f"{skill_path}/SKILL.md", "source": "bundled syntavra skill"},
+            ],
+            "capabilities": {
+                **asdict(spec),
+                "config_path": config_path,
+                "skill_path": skill_path,
+                "config_candidates": list(opencode_config_candidates(scope)),
+            },
+            "validation": [
+                "opencode debug config --standalone",
+                "opencode mcp list --standalone",
+                "syntavra status --doctor",
+            ],
+        }
 
     def plan(self, host: str, *, scope: str = "project") -> dict[str, Any]:
         normalized = host.casefold()
+        if normalized == "opencode":
+            return self._plan_opencode(scope=scope)
         if normalized != "codex":
             return PlatformPlanBuilder().plan(normalized, project=self.project, scope=scope)
         spec = host_spec(normalized)
@@ -346,7 +985,10 @@ class HostInstallationManager:
         transaction = self.storage / transaction_id
         changes: list[InstallationChange] = []
         staged: list[tuple[Path, str, bytes | Path, bool, str, str]] = []
-        config_path, skill_path = self._paths(normalized)
+        if normalized == "opencode":
+            config_path, skill_path = self._opencode_paths(root, scope)
+        else:
+            config_path, skill_path = self._paths(normalized)
 
         if config_path:
             target = self._safe_target(root, config_path)
@@ -357,6 +999,18 @@ class HostInstallationManager:
                 entry = codex_mcp_entry(("syntavra",), project=self.project, scope=scope)
                 rendered = render_codex_config(existing_text, entry).encode("utf-8")
                 staged.append((target, "toml-config", rendered, target.exists(), self._digest(target), config_path))
+            elif normalized == "opencode":
+                existing_text = None
+                if target.is_file():
+                    try:
+                        existing_text = target.read_text(encoding="utf-8", errors="strict")
+                    except UnicodeError as exc:
+                        raise ValueError(f"host config is not valid UTF-8: {target}: {exc}") from exc
+                try:
+                    rendered_text = render_opencode_config(existing_text)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"host config is not valid JSON/JSONC: {target}: {exc}") from exc
+                staged.append((target, "jsonc-config", rendered_text.encode("utf-8"), target.exists(), self._digest(target), config_path))
             else:
                 existing: dict[str, Any] = {}
                 if target.is_file():
@@ -449,7 +1103,10 @@ class HostInstallationManager:
         root = self._root(scope)
         reasons: list[str] = []
         details: dict[str, Any] = {}
-        config_path, skill_path = self._paths(normalized)
+        if normalized == "opencode":
+            config_path, skill_path = self._opencode_paths(root, scope)
+        else:
+            config_path, skill_path = self._paths(normalized)
         if config_path:
             target = self._safe_target(root, config_path)
             if not target.is_file():
@@ -465,6 +1122,30 @@ class HostInstallationManager:
                     else:
                         reasons.extend(verify_codex_entry(entry, project=self.project, scope=scope))
                 details["config"] = {"path": config_path, "hash": self._digest(target), "format": "toml"}
+            elif normalized == "opencode":
+                legacy_present = False
+                try:
+                    text = target.read_text(encoding="utf-8", errors="strict")
+                except (OSError, UnicodeError):
+                    reasons.append("invalid-config-json")
+                else:
+                    reasons.extend(opencode_config_reasons(text))
+                    try:
+                        parsed_config = parse_jsonc(text)
+                    except (TypeError, ValueError):
+                        parsed_config = None
+                    if isinstance(parsed_config, Mapping):
+                        legacy = parsed_config.get("mcpServers")
+                        legacy_present = isinstance(legacy, Mapping) and "syntavra" in legacy
+                details["config"] = {
+                    "path": config_path,
+                    "hash": self._digest(target),
+                    "format": "jsonc",
+                    "schema": OPENCODE_MCP_SCHEMA,
+                    "lookup_order": list(opencode_config_candidates(scope)),
+                    "effective": True,
+                    "legacy_mcp_servers_present": legacy_present,
+                }
             else:
                 try:
                     config = json.loads(target.read_text(encoding="utf-8"))
