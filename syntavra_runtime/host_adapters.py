@@ -48,8 +48,8 @@ KNOWN_HOSTS: dict[str, HostCapabilities] = {
     ),
     "opencode": HostCapabilities(
         "opencode", "OpenCode", False, False, True, True, True, True, True, True, True,
-        True, (".opencode", "opencode.json"), (".config/opencode",), ".opencode/opencode.json", ".opencode/skills/syntavra",
-        True, ("mcp", "proxy", "stream-capture"),
+        True, (".opencode", "opencode.json", "opencode.jsonc"), (".config/opencode",), "opencode.jsonc", ".opencode/skills/syntavra",
+        True, ("mcp", "mcp-servers-local", "jsonc-config", "proxy", "stream-capture"),
     ),
     "cursor": HostCapabilities(
         "cursor", "Cursor", False, False, True, True, False, True, False, True, False,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sqlite3
 import subprocess
@@ -69,88 +70,93 @@ def _head(repo: Path) -> str:
 def _runtime_smoke() -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "evidence.sqlite3"
-        store = EvidenceStoreV2(path)
-        parent = "sha256:" + "b" * 64
-        item = UniversalContextItem.build(
-            kind="certifier-evidence",
-            representation="exact",
-            content={"value": 1},
-            provenance=ContextProvenance(
-                source="evidence-store-certifier",
-                repository_commit="fixture",
-                parent_item_ids=(parent,),
-            ),
-            trust=ContextTrust(level="observed", confidence=0.5),
-            freshness=ContextFreshness(state="fresh"),
-            recovery=(RecoveryHandle(kind="artifact", locator={"artifact": "fixture"}, integrity="a" * 64),),
-        )
-        first = store.put(item, observed_at="2026-08-18T00:00:00+00:00")
-        _require(first["action"] == "put-new", "Evidence Store did not create exact new-item event")
-        loaded = store.require(item.item_id)
-        _require(loaded == item and loaded.verify_integrity(), "Evidence Store roundtrip failed")
-        _require(store.lineage(item.item_id)[0]["item_id"] == parent, "Evidence Store lineage lost parent")
-        _require(store.verify_item(item.item_id)["ok"] is True, "Evidence Store item integrity proof failed")
+        with EvidenceStoreV2(path) as store:
+            runtime = _runtime_smoke_store(store, path)
+    return runtime
 
-        updated = UniversalContextItem.build(
-            kind="certifier-evidence",
-            representation="exact",
-            content={"value": 1},
-            provenance=ContextProvenance(
-                source="evidence-store-certifier",
-                repository_commit="fixture",
-                parent_item_ids=(parent,),
-            ),
-            trust=ContextTrust(level="verified", confidence=1.0, reasons=("certified",)),
-            freshness=ContextFreshness(state="stale"),
-            recovery=(RecoveryHandle(kind="artifact", locator={"artifact": "fixture"}, integrity="a" * 64),),
-        )
-        _require(updated.item_id == item.item_id, "evaluation layer unexpectedly changed stable evidence identity")
-        second = store.put(updated, observed_at="2026-08-18T01:00:00+00:00")
-        _require(second["action"] == "evaluation-update", "trust/freshness update was not journaled")
-        _require(store.verify_journal()["ok"] is True, "Evidence Store journal chain failed")
 
-        secret_item = UniversalContextItem.build(
-            kind="secret-fixture",
-            representation="exact",
-            content={"token": "sk-proj-" + "A" * 32},
-            provenance=ContextProvenance(source="evidence-store-certifier"),
-        )
-        secret_rejected = False
-        try:
-            store.put(secret_item)
-        except ValueError:
-            secret_rejected = True
-        _require(secret_rejected, "secret-bearing evidence was not rejected")
+def _runtime_smoke_store(store: EvidenceStoreV2, path: Path) -> dict[str, Any]:
+    parent = "sha256:" + "b" * 64
+    item = UniversalContextItem.build(
+        kind="certifier-evidence",
+        representation="exact",
+        content={"value": 1},
+        provenance=ContextProvenance(
+            source="evidence-store-certifier",
+            repository_commit="fixture",
+            parent_item_ids=(parent,),
+        ),
+        trust=ContextTrust(level="observed", confidence=0.5),
+        freshness=ContextFreshness(state="fresh"),
+        recovery=(RecoveryHandle(kind="artifact", locator={"artifact": "fixture"}, integrity="a" * 64),),
+    )
+    first = store.put(item, observed_at="2026-08-18T00:00:00+00:00")
+    _require(first["action"] == "put-new", "Evidence Store did not create exact new-item event")
+    loaded = store.require(item.item_id)
+    _require(loaded == item and loaded.verify_integrity(), "Evidence Store roundtrip failed")
+    _require(store.lineage(item.item_id)[0]["item_id"] == parent, "Evidence Store lineage lost parent")
+    _require(store.verify_item(item.item_id)["ok"] is True, "Evidence Store item integrity proof failed")
 
-        expired = UniversalContextItem.build(
-            kind="retention-fixture",
-            representation="exact",
-            content={"id": "expired"},
-            provenance=ContextProvenance(source="evidence-store-certifier"),
-        )
-        store.put(expired, expires_at="2026-08-17T00:00:00+00:00")
-        pruned = store.prune_expired(before="2026-08-18T00:00:00+00:00")
-        _require(pruned["removed"] == [expired.item_id], "expired unpinned evidence was not pruned exactly")
-        _require(store.get(expired.item_id) is None, "pruned evidence remains readable")
-        _require(store.verify_journal()["ok"] is True, "journal chain failed after prune tombstone")
+    updated = UniversalContextItem.build(
+        kind="certifier-evidence",
+        representation="exact",
+        content={"value": 1},
+        provenance=ContextProvenance(
+            source="evidence-store-certifier",
+            repository_commit="fixture",
+            parent_item_ids=(parent,),
+        ),
+        trust=ContextTrust(level="verified", confidence=1.0, reasons=("certified",)),
+        freshness=ContextFreshness(state="stale"),
+        recovery=(RecoveryHandle(kind="artifact", locator={"artifact": "fixture"}, integrity="a" * 64),),
+    )
+    _require(updated.item_id == item.item_id, "evaluation layer unexpectedly changed stable evidence identity")
+    second = store.put(updated, observed_at="2026-08-18T01:00:00+00:00")
+    _require(second["action"] == "evaluation-update", "trust/freshness update was not journaled")
+    _require(store.verify_journal()["ok"] is True, "Evidence Store journal chain failed")
 
-        with sqlite3.connect(path) as db:
-            db.execute("UPDATE evidence_journal SET actor = 'tampered' WHERE sequence = 1")
-            db.commit()
-        _require(store.verify_journal()["ok"] is False, "journal tamper was not detected")
+    secret_item = UniversalContextItem.build(
+        kind="secret-fixture",
+        representation="exact",
+        content={"token": "sk-proj-" + "A" * 32},
+        provenance=ContextProvenance(source="evidence-store-certifier"),
+    )
+    secret_rejected = False
+    try:
+        store.put(secret_item)
+    except ValueError:
+        secret_rejected = True
+    _require(secret_rejected, "secret-bearing evidence was not rejected")
 
-        stats = store.stats()
-        return {
-            "content_addressed_roundtrip": True,
-            "evaluation_update_journaled": True,
-            "lineage": True,
-            "recovery_integrity": True,
-            "secret_reject_default": True,
-            "retention_gc": True,
-            "journal_chain": True,
-            "journal_tamper_detected": True,
-            "items_after_smoke": stats["items"],
-        }
+    expired = UniversalContextItem.build(
+        kind="retention-fixture",
+        representation="exact",
+        content={"id": "expired"},
+        provenance=ContextProvenance(source="evidence-store-certifier"),
+    )
+    store.put(expired, expires_at="2026-08-17T00:00:00+00:00")
+    pruned = store.prune_expired(before="2026-08-18T00:00:00+00:00")
+    _require(pruned["removed"] == [expired.item_id], "expired unpinned evidence was not pruned exactly")
+    _require(store.get(expired.item_id) is None, "pruned evidence remains readable")
+    _require(store.verify_journal()["ok"] is True, "journal chain failed after prune tombstone")
+
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        db.execute("UPDATE evidence_journal SET actor = 'tampered' WHERE sequence = 1")
+        db.commit()
+    _require(store.verify_journal()["ok"] is False, "journal tamper was not detected")
+
+    stats = store.stats()
+    return {
+        "content_addressed_roundtrip": True,
+        "evaluation_update_journaled": True,
+        "lineage": True,
+        "recovery_integrity": True,
+        "secret_reject_default": True,
+        "retention_gc": True,
+        "journal_chain": True,
+        "journal_tamper_detected": True,
+        "items_after_smoke": stats["items"],
+    }
 
 
 def _validate_compatibility() -> None:

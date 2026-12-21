@@ -45,12 +45,14 @@ Other host records are contract-tested or declared bridges. A registry entry is 
 ## External gates
 
 ```text
+DUAL_ENGINE_PARITY_INCOMPLETE
 EXTERNAL_SUPERIORITY_NOT_PROVEN
 MEASURED_AGENT_BENCHMARK_NOT_PROVEN
 LONG_CONTEXT_QUALITY_NOT_PROVEN
 LIVE_INTEGRATION_CERTIFICATION_NOT_PROVEN
 DAILY_CODING_AGENT_READINESS_NOT_PROVEN
 PUBLIC_PRODUCT_MATURITY_NOT_PROVEN
+REGISTRY_PUBLICATION_NOT_PERFORMED
 ```
 
 These gates require real provider receipts, independently reproducible benchmark arms, live installations, real users and elapsed operational history. Internal fixtures validate the gates but cannot open them.

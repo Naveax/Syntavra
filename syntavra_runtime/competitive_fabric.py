@@ -590,12 +590,64 @@ class PlatformPlanBuilder:
     def _mcp_entry() -> dict[str, Any]:
         return {"command": "syntavra", "args": ["mcp"]}
 
+    @staticmethod
+    def _opencode_plan(spec: Any, *, project: Path, scope: str) -> dict[str, Any]:
+        # OpenCode v2 uses ``mcp.servers.<name> = {type, command[]}`` and
+        # resolves its write target from the first existing config in lookup
+        # order (fresh projects default to root ``opencode.jsonc``).
+        from .host_installation import (
+            OPENCODE_MCP_SCHEMA,
+            opencode_config_candidates,
+            opencode_effective_config_path,
+            opencode_mcp_overlay,
+            opencode_skill_path,
+        )
+
+        config_path = (
+            opencode_effective_config_path(project, scope)
+            if scope == "project"
+            else opencode_effective_config_path(Path.home(), scope)
+        )
+        skill_path = opencode_skill_path(scope)
+        negotiation = negotiate("opencode", runtime_available=True, installed=None)
+        return {
+            "host": "opencode",
+            "display_name": spec.display_name,
+            "scope": scope,
+            "project": str(project.resolve(strict=False)),
+            "mode": negotiation["mode"],
+            "enforced": negotiation["enforced"],
+            "verified_adapter": spec.verified,
+            "files": [
+                {
+                    "path": config_path,
+                    "format": "jsonc",
+                    "schema": OPENCODE_MCP_SCHEMA,
+                    "merge": opencode_mcp_overlay(),
+                },
+                {"path": f"{skill_path}/SKILL.md", "source": "bundled syntavra skill"},
+            ],
+            "capabilities": {
+                **asdict(spec),
+                "config_path": config_path,
+                "skill_path": skill_path,
+                "config_candidates": list(opencode_config_candidates(scope)),
+            },
+            "validation": [
+                "opencode debug config --standalone",
+                "opencode mcp list --standalone",
+                "syntavra status --doctor",
+            ],
+        }
+
     def plan(self, host: str, *, project: Path, scope: str = "project") -> dict[str, Any]:
         spec = host_spec(host)
         if host not in KNOWN_HOSTS:
             raise ValueError(f"unknown host: {host}")
         if scope not in {"project", "user"}:
             raise ValueError("scope must be project or user")
+        if host == "opencode":
+            return self._opencode_plan(spec, project=project, scope=scope)
         files: list[dict[str, Any]] = []
         if spec.config_path:
             config: dict[str, Any] = {"mcpServers": {"syntavra": self._mcp_entry()}}

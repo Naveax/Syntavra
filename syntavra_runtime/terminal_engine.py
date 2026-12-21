@@ -65,7 +65,8 @@ class _StreamingArtifactWriter:
         else:
             os.replace(self.path, target)
         created = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat().replace("+00:00", "Z")
-        with sqlite3.connect(self.store.db_path, timeout=30.0) as db:
+        db = sqlite3.connect(self.store.db_path, timeout=30.0)
+        try:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute(
                 """INSERT OR IGNORE INTO artifacts
@@ -82,6 +83,9 @@ class _StreamingArtifactWriter:
                     json.dumps(self.metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
                 ),
             )
+            db.commit()
+        finally:
+            db.close()
         return self.store.record(artifact_id)
 
     def abort(self) -> None:

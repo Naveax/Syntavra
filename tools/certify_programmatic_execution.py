@@ -65,50 +65,49 @@ def _runtime_smoke() -> dict[str, Any]:
         registry.register("identity", lambda value: value)
         registry.register("length", lambda value: len(value))
         registry.register("impure", lambda value: value, pure=False)
-        plane = ProgrammaticExecutionPlane(
+        with ProgrammaticExecutionPlane(
             Path(directory),
             registry=registry,
             max_inline_bytes=128,
             max_preview_bytes=96,
             max_items=16,
             max_workers=4,
-        )
+        ) as plane:
+            call = ProgrammaticStep("cert-call", "call", "add", arguments=(2, 5))
+            call_first = plane.require(call)
+            call_second = plane.require(call)
+            _require(call_first.result is not None and call_first.result.inline_value == 7, "call result drift")
+            _require(call_first.receipt_id == call_second.receipt_id, "receipt identity is nondeterministic")
 
-        call = ProgrammaticStep("cert-call", "call", "add", arguments=(2, 5))
-        call_first = plane.require(call)
-        call_second = plane.require(call)
-        _require(call_first.result is not None and call_first.result.inline_value == 7, "call result drift")
-        _require(call_first.receipt_id == call_second.receipt_id, "receipt identity is nondeterministic")
+            mapped = plane.require(ProgrammaticStep("cert-map", "map", "square", items=(3, 1, 2)))
+            _require(mapped.result is not None and mapped.result.inline_value == [9, 1, 4], "map ordering drift")
 
-        mapped = plane.require(ProgrammaticStep("cert-map", "map", "square", items=(3, 1, 2)))
-        _require(mapped.result is not None and mapped.result.inline_value == [9, 1, 4], "map ordering drift")
+            parallel = plane.require(ProgrammaticStep("cert-parallel", "parallel", "square", items=(5, 2, 4, 1), max_workers=4))
+            _require(parallel.result is not None and parallel.result.inline_value == [25, 4, 16, 1], "parallel ordering drift")
 
-        parallel = plane.require(ProgrammaticStep("cert-parallel", "parallel", "square", items=(5, 2, 4, 1), max_workers=4))
-        _require(parallel.result is not None and parallel.result.inline_value == [25, 4, 16, 1], "parallel ordering drift")
+            filtered = plane.require(ProgrammaticStep("cert-filter", "filter", "even", items=(1, 2, 3, 4, 5, 6)))
+            _require(filtered.result is not None and filtered.result.inline_value == [2, 4, 6], "filter result drift")
 
-        filtered = plane.require(ProgrammaticStep("cert-filter", "filter", "even", items=(1, 2, 3, 4, 5, 6)))
-        _require(filtered.result is not None and filtered.result.inline_value == [2, 4, 6], "filter result drift")
+            reduced = plane.require(ProgrammaticStep("cert-reduce", "reduce", "sum", items=(1, 2, 3), initial=10, has_initial=True))
+            _require(reduced.result is not None and reduced.result.inline_value == 16, "reduce result drift")
 
-        reduced = plane.require(ProgrammaticStep("cert-reduce", "reduce", "sum", items=(1, 2, 3), initial=10, has_initial=True))
-        _require(reduced.result is not None and reduced.result.inline_value == 16, "reduce result drift")
+            large_value = [f"row-{index}-" + "x" * 40 for index in range(12)]
+            external = plane.require(ProgrammaticStep("cert-external", "call", "identity", arguments=(large_value,)))
+            _require(external.result is not None and external.result.externalized, "large result was not externalized")
+            _require(isinstance(external.result.artifact, ArtifactReference), "external result lacks artifact reference")
+            _require(external.result.exact_recovery is True, "artifact result lacks exact recovery")
+            _require(plane.recover(external.result.artifact) == large_value, "artifact recovery drift")
+            consumed = plane.require(ProgrammaticStep("cert-consume", "call", "length", arguments=(external.result.artifact,)))
+            _require(consumed.result is not None and consumed.result.inline_value == len(large_value), "artifact reference input failed")
 
-        large_value = [f"row-{index}-" + "x" * 40 for index in range(12)]
-        external = plane.require(ProgrammaticStep("cert-external", "call", "identity", arguments=(large_value,)))
-        _require(external.result is not None and external.result.externalized, "large result was not externalized")
-        _require(isinstance(external.result.artifact, ArtifactReference), "external result lacks artifact reference")
-        _require(external.result.exact_recovery is True, "artifact result lacks exact recovery")
-        _require(plane.recover(external.result.artifact) == large_value, "artifact recovery drift")
-        consumed = plane.require(ProgrammaticStep("cert-consume", "call", "length", arguments=(external.result.artifact,)))
-        _require(consumed.result is not None and consumed.result.inline_value == len(large_value), "artifact reference input failed")
+            impure = plane.execute(ProgrammaticStep("cert-impure", "parallel", "impure", items=(1, 2)))
+            _require(impure.ok is False and impure.error_type == "PermissionError", "impure parallel did not fail closed")
 
-        impure = plane.execute(ProgrammaticStep("cert-impure", "parallel", "impure", items=(1, 2)))
-        _require(impure.ok is False and impure.error_type == "PermissionError", "impure parallel did not fail closed")
+            too_many = plane.execute(ProgrammaticStep("cert-limit", "map", "identity", items=tuple(range(17))))
+            _require(too_many.ok is False and too_many.error_type == "ValueError", "item bound did not fail closed")
 
-        too_many = plane.execute(ProgrammaticStep("cert-limit", "map", "identity", items=tuple(range(17))))
-        _require(too_many.ok is False and too_many.error_type == "ValueError", "item bound did not fail closed")
-
-        database_files = sorted(path.relative_to(Path(directory)).as_posix() for path in Path(directory).rglob("*.sqlite3"))
-        _require(database_files == ["artifacts/artifacts.sqlite3"], f"programmatic execution created a parallel database: {database_files}")
+            database_files = sorted(path.relative_to(Path(directory)).as_posix() for path in Path(directory).rglob("*.sqlite3"))
+            _require(database_files == ["artifacts/artifacts.sqlite3"], f"programmatic execution created a parallel database: {database_files}")
 
     return {
         "operations": list(OPERATION_KINDS),

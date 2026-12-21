@@ -327,7 +327,11 @@
       },
       "config_paths": [
         "opencode.json",
-        "~/.config/opencode/opencode.json"
+        "opencode.jsonc",
+        ".opencode/opencode.json",
+        ".opencode/opencode.jsonc",
+        "~/.config/opencode/opencode.json",
+        "~/.config/opencode/opencode.jsonc"
       ],
       "detection_commands": [
         "opencode"

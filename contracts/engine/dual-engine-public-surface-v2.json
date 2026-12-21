@@ -1,5 +1,5 @@
 {
-  "claim": "FULL_DUAL_ENGINE_PARITY_PROVEN",
+  "claim": "DUAL_ENGINE_PARITY_INCOMPLETE",
   "goal": "FULL_DUAL_ENGINE_PARITY",
   "policy": {
     "full_claim_requires_every_public_command_native_in_both_engines": true,

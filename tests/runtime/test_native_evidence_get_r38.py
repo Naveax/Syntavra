@@ -9,6 +9,7 @@ from typing import Any
 
 from tests.runtime.test_native_backup_create_r38 import _environment
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -95,7 +96,7 @@ def _object(state: Path, handle: str) -> Path:
 
 
 def _accessed(state: Path, handle: str) -> float:
-    with sqlite3.connect(state / "evidence" / "evidence.sqlite3") as db:
+    with open_sqlite(state / "evidence" / "evidence.sqlite3") as db:
         row = db.execute(
             "SELECT last_accessed_at FROM evidence_objects WHERE digest=?",
             (_digest(handle),),

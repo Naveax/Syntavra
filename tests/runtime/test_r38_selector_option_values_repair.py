@@ -15,111 +15,93 @@ SPEC = importlib.util.spec_from_file_location(
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
+TOOLS_DIR = str(ROOT / "tools")
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
 SPEC.loader.exec_module(MODULE)
 
+OLD_PATTERN = (
+    'Some("rollout-tail" | "context-stress" | "claim" | "context" | "init")'
+)
+CANONICAL_PATTERN = (
+    'Some("rollout-tail" | "context-stress" | "claim" | "context" | "init" '
+    '| "hook" | "mcp")'
+)
+VALUE_OPTIONS = (
+    "--project",
+    "--state-root",
+    "--skill-root",
+    "--host",
+    "--mcp-profile",
+    "--budget",
+    "--max-tier",
+    "--codex-home",
+    "--rollout",
+    "--state-file",
+    "--session-hint",
+)
 
-def _source(option_block: str, truncation_block: str) -> str:
+
+def _source(pattern: str = CANONICAL_PATTERN) -> str:
+    options = "\n".join(
+        f'            "{option}"' if index == 0 else f'                | "{option}"'
+        for index, option in enumerate(VALUE_OPTIONS)
+    )
     return (
-        "prefix\n"
         "fn command_path(arguments: &[String]) -> Vec<String> {\n"
         "    let mut positional = Vec::new();\n"
         "    let mut index = 0usize;\n"
         "    while index < arguments.len() {\n"
         "        let value = &arguments[index];\n"
-        + option_block
-        + "            index += 2;\n"
+        "        if matches!(\n"
+        "            value.as_str(),\n"
+        f"{options}\n"
+        "        ) {\n"
+        "            index += 2;\n"
         "            continue;\n"
         "        }\n"
         "        positional.push(value.clone());\n"
         "        index += 1;\n"
         "    }\n"
-        + truncation_block
-        + "    } else {\n"
+        "    if matches!(\n"
+        "        positional.first().map(String::as_str),\n"
+        f"        {pattern}\n"
+        "    ) {\n"
+        "        positional.truncate(1);\n"
+        "    } else {\n"
         "        positional.truncate(2);\n"
         "    }\n"
         "    positional\n"
         "}\n"
-        "\nfn executable_exists(path: &Path) -> bool {\n"
+        "\n"
+        "fn executable_exists(path: &Path) -> bool {\n"
         "    path.is_file()\n"
         "}\n"
-        "suffix\n"
     )
 
 
-def test_selector_option_value_repair_migrates_legacy_source(
+def test_selector_option_value_repair_migrates_legacy_single_route_pattern(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "syntavra.rs"
-    target.write_text(
-        _source(MODULE.LEGACY_OPTION_BLOCK, MODULE.LEGACY_CONTEXT_TRUNCATION),
-        encoding="utf-8",
-    )
+    target.write_text(_source(OLD_PATTERN), encoding="utf-8")
 
     assert MODULE.repair(target) is True
     first = target.read_text(encoding="utf-8")
-    assert MODULE.LEGACY_OPTION_BLOCK not in first
-    assert MODULE.LEGACY_CONTEXT_TRUNCATION not in first
-    assert first.count(MODULE.CANONICAL_OPTION_BLOCK) == 1
-    assert first.count(MODULE.CANONICAL_TRUNCATION) == 1
+    assert OLD_PATTERN not in first
+    assert first.count(CANONICAL_PATTERN) == 1
+    assert all(f'"{option}"' in first for option in VALUE_OPTIONS)
+    assert first.count("positional.truncate(1);") == 1
 
     assert MODULE.repair(target) is False
     assert target.read_text(encoding="utf-8") == first
-
-
-def test_selector_option_value_repair_adds_session_hint(
-    tmp_path: Path,
-) -> None:
-    target = tmp_path / "syntavra.rs"
-    target.write_text(
-        _source(MODULE.PRE_SESSION_OPTION_BLOCK, MODULE.CANONICAL_TRUNCATION),
-        encoding="utf-8",
-    )
-
-    assert MODULE.repair(target) is True
-    rendered = target.read_text(encoding="utf-8")
-    assert MODULE.PRE_SESSION_OPTION_BLOCK not in rendered
-    assert rendered.count(MODULE.CANONICAL_OPTION_BLOCK) == 1
-    assert rendered.count('"--session-hint"') == 1
-    assert MODULE.repair(target) is False
-
-
-def test_selector_option_value_repair_collapses_duplicate_branches(
-    tmp_path: Path,
-) -> None:
-    target = tmp_path / "syntavra.rs"
-    target.write_text(
-        _source(MODULE.CANONICAL_OPTION_BLOCK, MODULE.DUPLICATE_TRUNCATION),
-        encoding="utf-8",
-    )
-
-    assert MODULE.repair(target) is True
-    rendered = target.read_text(encoding="utf-8")
-    assert MODULE.DUPLICATE_TRUNCATION not in rendered
-    assert rendered.count("positional.truncate(1);") == 1
-    assert MODULE.repair(target) is False
-
-
-def test_selector_option_value_repair_nests_or_pattern(
-    tmp_path: Path,
-) -> None:
-    target = tmp_path / "syntavra.rs"
-    target.write_text(
-        _source(MODULE.CANONICAL_OPTION_BLOCK, MODULE.UNNESTED_TRUNCATION),
-        encoding="utf-8",
-    )
-
-    assert MODULE.repair(target) is True
-    rendered = target.read_text(encoding="utf-8")
-    assert MODULE.UNNESTED_TRUNCATION not in rendered
-    assert rendered.count(MODULE.CANONICAL_TRUNCATION) == 1
-    assert MODULE.repair(target) is False
 
 
 def test_selector_option_value_repair_accepts_canonical_source(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "syntavra.rs"
-    canonical = _source(MODULE.CANONICAL_OPTION_BLOCK, MODULE.CANONICAL_TRUNCATION)
+    canonical = _source()
     target.write_text(canonical, encoding="utf-8")
 
     assert MODULE.repair(target) is False
@@ -130,14 +112,61 @@ def test_selector_option_value_repair_rejects_missing_value_option(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "syntavra.rs"
-    broken_options = MODULE.CANONICAL_OPTION_BLOCK.replace(
-        '                | "--rollout"\n',
-        "",
-    )
-    target.write_text(
-        _source(broken_options, MODULE.CANONICAL_TRUNCATION),
-        encoding="utf-8",
-    )
+    broken_options = _source().replace('                | "--session-hint"\n', "")
+    target.write_text(broken_options, encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="value options missing"):
         MODULE.repair(target)
+    assert target.read_text(encoding="utf-8") == broken_options
+
+
+def test_selector_option_value_repair_rejects_duplicated_single_route(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "syntavra.rs"
+    duplicated_route = _source().replace(
+        "    if matches!(\n",
+        '    let _duplicate_route_marker = "mcp";\n    if matches!(\n',
+        1,
+    )
+    target.write_text(duplicated_route, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="single routes missing or duplicated"):
+        MODULE.repair(target)
+
+
+def test_selector_option_value_repair_rejects_duplicate_truncation_branch(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "syntavra.rs"
+    duplicated_truncation = _source().replace(
+        "    positional\n}\n",
+        "    if positional.is_empty() {\n"
+        "        positional.truncate(1);\n"
+        "    }\n"
+        "    positional\n}\n",
+        1,
+    )
+    target.write_text(duplicated_truncation, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="truncation branch must be unique"):
+        MODULE.repair(target)
+
+
+def test_selector_option_value_repair_rejects_unsupported_route_pattern(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "syntavra.rs"
+    drifted = _source().replace(CANONICAL_PATTERN, 'Some("rollout-tail")')
+    target.write_text(drifted, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="must be old or canonical"):
+        MODULE.repair(target)
+
+
+def test_repository_selector_source_is_already_canonical() -> None:
+    target = ROOT / "crates" / "syntavra-cli" / "src" / "bin" / "syntavra.rs"
+    before = target.read_bytes()
+
+    assert MODULE.repair(target) is False
+    assert target.read_bytes() == before

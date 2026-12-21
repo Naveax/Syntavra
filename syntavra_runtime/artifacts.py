@@ -178,6 +178,20 @@ class ArtifactStore:
             "kinds": [dict(item) for item in kinds],
         }
 
+    def close(self) -> None:
+        """Release store resources deterministically.
+
+        Every operation uses a short-lived connection that is closed on exit, so
+        the store retains no open SQLite handle; ``close`` is idempotent and
+        makes cleanup explicit for callers and temporary directories on Windows.
+        """
+
+    def __enter__(self) -> "ArtifactStore":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
 
 @dataclass(frozen=True)
 class FirewallReceipt:

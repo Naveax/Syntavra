@@ -37,7 +37,7 @@ fn detected_adapters() -> Vec<String> {
         ("jetbrains-copilot", &[], &[".idea/mcp.json"]),
         ("cursor", &["cursor"], &[".cursor/rules/syntavra.mdc", ".cursor/mcp.json"]),
         ("windsurf", &["windsurf"], &[".windsurfrules", ".codeium/windsurf/mcp_config.json"]),
-        ("opencode", &["opencode"], &["opencode.json", "~/.config/opencode/opencode.json"]),
+        ("opencode", &["opencode"], &["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc", "~/.config/opencode/opencode.json", "~/.config/opencode/opencode.jsonc"]),
         ("cline", &[], &[".clinerules", ".vscode/mcp.json"]),
         ("roo-code", &[], &[".roo/rules/syntavra.md", ".vscode/mcp.json"]),
         ("qwen-code", &["qwen", "qwen-code"], &["QWEN.md", "~/.qwen/settings.json"]),

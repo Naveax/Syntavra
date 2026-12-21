@@ -11,6 +11,7 @@ from syntavra_runtime.evidence import EvidenceStore
 from syntavra_runtime.util import stable_project_id
 from tests.runtime.test_native_backup_create_r38 import _environment
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -101,7 +102,7 @@ def _active(state: Path) -> dict[str, Any]:
 
 
 def _rows(state: Path) -> list[tuple[str, int, int]]:
-    with sqlite3.connect(state / "evidence" / "evidence.sqlite3") as db:
+    with open_sqlite(state / "evidence" / "evidence.sqlite3") as db:
         return [
             (str(digest), int(version), int(size))
             for digest, version, size in db.execute(

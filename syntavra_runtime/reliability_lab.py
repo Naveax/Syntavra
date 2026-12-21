@@ -6,6 +6,7 @@ import os
 import random
 import sqlite3
 import time
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -206,7 +207,7 @@ class ReliabilityLaboratory:
         backup = path.with_suffix(".backup")
         for candidate in (path, backup, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
             candidate.unlink(missing_ok=True)
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE state(id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("INSERT INTO state(value) VALUES('committed')")
@@ -217,7 +218,7 @@ class ReliabilityLaboratory:
         detected = False
         detail = ""
         try:
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db:
                 rows = db.execute("PRAGMA integrity_check").fetchall()
                 messages = [str(row[0]) for row in rows]
                 detected = messages != ["ok"]
@@ -226,7 +227,7 @@ class ReliabilityLaboratory:
             detected = True
             detail = f"{type(error).__name__}: {error}"
         path.write_bytes(backup.read_bytes())
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             recovered = db.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and db.execute("SELECT value FROM state").fetchone()[0] == "committed"
         return FaultResult("sqlite-corruption-recovery", True, detected, recovered, detail)
 
