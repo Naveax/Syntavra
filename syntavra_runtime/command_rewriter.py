@@ -39,7 +39,7 @@ def _rule(name: str, executable: str, pattern: str, *, append: Sequence[str] = (
     return RewriteRule(name, executable, re.compile(pattern), tuple(append), tuple(replace), tuple(blocked), reason)
 
 
-# 64 deterministic, fail-closed rewrite rules. Rules only add compact/non-interactive
+# 118 deterministic, fail-closed rewrite rules. Rules only add compact/non-interactive
 # flags when the user did not request an incompatible human-oriented format.
 RULES: tuple[RewriteRule, ...] = (
     _rule("git-status", "git", r"^status(?:\s|$)", append=("--porcelain=v2", "--branch"), blocked=("--short", "--porcelain", "-s")),
@@ -196,6 +196,12 @@ class CommandRewriteEngine:
         return index if index < len(argv) else None
 
     @staticmethod
+    def _strip_leading_separator(argv: tuple[str, ...]) -> tuple[str, ...]:
+        """Drop a CLI ``--`` separator between ``run rewrite`` and the command."""
+
+        return argv[1:] if argv[:1] == ("--",) else argv
+
+    @staticmethod
     def _arguments(argv: Sequence[str]) -> str:
         return " ".join(argv[1:]).casefold()
 
@@ -209,6 +215,7 @@ class CommandRewriteEngine:
 
     def rewrite(self, command: str | Iterable[str]) -> RewriteResult:
         argv, unsafe = self._parse(command)
+        argv = self._strip_leading_separator(argv)
         if not argv:
             return RewriteResult(argv, argv, False, None, False, "empty command")
         if unsafe:

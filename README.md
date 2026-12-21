@@ -32,7 +32,7 @@ The installer prefers checksum-verified portable binaries, falls back to Python 
 
 ## Engine selection
 
-Syntavra is migrating to one dual-engine bundle containing the Python runtime, native Rust runtime and a native selector. Engine preference is explicit and persisted without hidden fallback:
+Syntavra is delivered as one dual-engine bundle containing the Python runtime, native Rust runtime and a native selector. Engine preference is explicit and persisted without hidden fallback:
 
 ```bash
 syntavra engine status
@@ -46,13 +46,13 @@ syntavra --engine rust version
 
 Selection precedence is command override, `SYNTAVRA_ENGINE`, project configuration, user configuration and then the explicit `auto` policy. Selecting `python` never invokes Rust. Selecting `rust` never invokes Python; a command without an independent native Rust handler fails closed.
 
-The canonical installed Python surface currently contains 245 executable public command paths. Full dual-engine parity inventory is tracked against those 245 paths in `contracts/engine/dual-engine-public-surface-v2.json`; bounded R23–R37 contract parity is not treated as a complete native product rewrite. The canonical route-coverage claim is:
+The canonical installed Python surface contains 245 executable public command paths (245/245 implemented), and 280 Python capabilities are internally certified. Rust is retired and frozen (`rust_retired=true`, `rust_resume_allowed=false`): **174/245** public command paths are production-promoted native Rust routes, **71** remain unpromoted, and 0 are counted through a Python-launcher bridge. Bounded R23–R37 contract parity is not treated as a complete native product rewrite, and the canonical dual-engine claim is:
 
 ```text
-FULL_DUAL_ENGINE_PARITY_PROVEN
+DUAL_ENGINE_PARITY_INCOMPLETE
 ```
 
-This route-level parity claim does not reactivate Rust feature/parity development and does not grant production-promotion credit. Rust development/resume authority and the 174/245 production-promotion boundary are governed separately.
+A full dual-engine parity claim is not made and must not be made while any public command lacks an independent native Rust handler or while Rust remains retired. The inventory is tracked in `contracts/engine/dual-engine-public-surface-v2.json`; Rust development/resume authority and the 174/245 production-promotion boundary are governed separately by the freeze guard and promotion contracts in `contracts/`.
 
 ## Product surface
 
@@ -67,9 +67,28 @@ syntavra run manifest
 syntavra prove plan
 ```
 
-Normal daily work still happens in the existing coding agent. Syntavra is intended to activate through its skill, MCP integration and host hooks rather than requiring every command to be prefixed manually.
+Normal daily work still happens in the existing coding agent. Syntavra activates through its Agent Skill folder and, where configured, an MCP server entry; host hooks are used only for hosts whose adapters explicitly configure and verify them. No OpenCode hooks or plugins are installed or claimed.
 
 For Codex, the managed MCP entry starts through the same Syntavra launcher using the internal `codex-mcp-bridge` route. User/global installs begin repository-unbound and require `syntavra.project.bind` before repository or process tools can run; trusted project-scope installs may auto-bind only to their exact project.
+
+### OpenCode integration
+
+OpenCode integration consists of the Agent Skill folder (`.opencode/skills/syntavra` for a project, `~/.config/opencode/skills/syntavra` for a user) plus an MCP server entry in the OpenCode V2 configuration under `mcp.servers.syntavra`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "syntavra": {
+        "type": "local",
+        "command": ["syntavra", "mcp"]
+      }
+    }
+  }
+}
+```
+
+`syntavra setup --apply` installs the skill folder and writes that MCP entry; the entry can also be added manually to the OpenCode V2 configuration. Syntavra does not install or claim OpenCode hooks or plugins: skill-folder discovery and this MCP entry are the entire OpenCode integration. It is contract-tested only, not live-certified.
 
 ## MCP profiles
 
@@ -83,9 +102,9 @@ For Codex, the managed MCP entry starts through the same Syntavra launcher using
 
 ## Implemented surfaces and evidence boundary
 
-The repository contains implementations for command rewriting and output compaction, structural repository indexing, bounded session memory, host/MCP integration, provider-usage receipts, and optional local UI or editor integrations.
+The repository contains implementations for command rewriting (118 fail-closed rewrite rules) and output compaction (131 compactor registrations backed by 10 selector functions, with exact-output recovery), structural repository indexing, bounded session memory, host/MCP integration, provider-usage receipts, and optional local UI or editor integrations. The Python runtime implements 245/245 public command paths and its internal capability record is certified through 280; these are implementation and internal-verification facts, not external or live evidence. Simulated workloads, including Roblox Studio profile simulations and internal component benchmarks, are labelled as simulations and remain internal evidence only.
 
-Implementation presence is not evidence of real-world savings, integration certification, adoption, reliability, or superiority. Registry counts are treated as internal inventory only and are intentionally omitted from the public overview because they can drift and do not measure task success.
+Implementation presence is not evidence of real-world savings, integration certification, adoption, reliability, or superiority. Tool, rule and host registry counts are internal inventory only and can drift; they do not measure task success.
 
 ```bash
 syntavra run rewrite -- git status
@@ -157,13 +176,14 @@ Missing competitors, provider usage or verifier output fail closed; they are nev
 ## Current claim boundary
 
 ```text
-FULL_DUAL_ENGINE_PARITY_PROVEN
+DUAL_ENGINE_PARITY_INCOMPLETE
 EXTERNAL_SUPERIORITY_NOT_PROVEN
 LONG_CONTEXT_QUALITY_NOT_PROVEN
 MEASURED_AGENT_BENCHMARK_NOT_PROVEN
 LIVE_INTEGRATION_CERTIFICATION_NOT_PROVEN
 DAILY_CODING_AGENT_READINESS_NOT_PROVEN
 PUBLIC_PRODUCT_MATURITY_NOT_PROVEN
+REGISTRY_PUBLICATION_NOT_PERFORMED
 ```
 
 <!--

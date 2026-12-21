@@ -43,7 +43,7 @@ from .util import stable_project_id
 
 
 class MCPServer:
-    """Dependency-free MCP JSON-RPC server for the complete v0.3 runtime plane."""
+    """Dependency-free MCP JSON-RPC server for the complete pre-release runtime plane."""
 
     VERSION = "0.0.1"
     _syntavra_native_mcp_pipeline = True

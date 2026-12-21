@@ -117,8 +117,94 @@ def test_dual_engine_inventory_is_complete_and_fail_closed() -> None:
     assert result["rust"]["launcher_bridge_command_count"] == 0
     assert result["rust"]["missing_native_public_command_count"] == 71
     assert result["rust"]["native_coverage_ppm"] == 710_204
+    assert result["python"]["surface_implemented_count"] == 245
+    assert result["python"]["certified_capability_max"] == 280
+    assert result["promotion"]["python_complete"] is True
+    assert result["promotion"]["rust_production_promoted_count"] == 174
+    assert result["promotion"]["rust_remaining_count"] == 71
+    assert result["promotion"]["rust_retired"] is True
+    assert result["promotion"]["rust_resume_allowed"] is False
     assert result["policy"]["hidden_fallback_forbidden"] is True
     assert result["policy"]["one_install_contains_python_and_rust"] is True
+
+
+def _patched_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutate: Any,
+) -> Path:
+    contract = json.loads(MODULE.CONTRACT.read_text(encoding="utf-8"))
+    mutate(contract)
+    target = tmp_path / "dual-engine-public-surface-v2.json"
+    target.write_text(
+        json.dumps(contract, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(MODULE, "CONTRACT", target)
+    return target
+
+
+def test_full_claim_is_rejected_while_rust_is_retired_and_incomplete(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def mutate(contract: dict[str, Any]) -> None:
+        contract["claim"] = MODULE.FULL_CLAIM
+
+    _patched_contract(tmp_path, monkeypatch, mutate)
+    with pytest.raises(RuntimeError) as excinfo:
+        MODULE.verify()
+    message = str(excinfo.value)
+    assert "FULL_DUAL_ENGINE_PARITY_PROVEN is unsupported" in message
+    assert "174/245" in message
+    assert "Rust is retired/frozen" in message
+
+
+def test_full_claim_is_rejected_with_promoted_inventory_while_rust_retired(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commands = sorted(set(MODULE.export_python_surface()["cli_commands"]))
+    assert len(commands) == 245
+
+    def mutate(contract: dict[str, Any]) -> None:
+        contract["claim"] = MODULE.FULL_CLAIM
+        rust = contract["rust_surface"]
+        rust["native_public_commands"] = commands
+        rust["native_public_command_count"] = 245
+        rust["missing_native_public_command_count"] = 0
+        rust["native_coverage_ppm"] = 1_000_000
+        rust["python_launcher_bridge_commands"] = []
+        rust["python_launcher_bridge_command_count"] = 0
+
+    _patched_contract(tmp_path, monkeypatch, mutate)
+    with pytest.raises(RuntimeError) as excinfo:
+        MODULE.verify()
+    message = str(excinfo.value)
+    assert "FULL_DUAL_ENGINE_PARITY_PROVEN is unsupported" in message
+    assert "registry production promotion is 174/245 with 71 remaining" in message
+    assert "Rust is retired/frozen" in message
+
+
+def test_unknown_dual_engine_claim_fails_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def mutate(contract: dict[str, Any]) -> None:
+        contract["claim"] = "UNSUBSTANTIATED_PARITY"
+
+    _patched_contract(tmp_path, monkeypatch, mutate)
+    with pytest.raises(RuntimeError, match="incomplete dual-engine coverage must fail closed"):
+        MODULE.verify()
+
+
+def test_public_claim_boundary_matches_incomplete_retired_truth() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "DUAL_ENGINE_PARITY_INCOMPLETE" in readme
+    assert "FULL_DUAL_ENGINE_PARITY_PROVEN" not in readme
+    assert "174/245" in readme
+    assert "245/245" in readme
+    assert "280" in readme
 
 
 def test_dual_engine_inventory_accepts_only_atomic_endpoints() -> None:

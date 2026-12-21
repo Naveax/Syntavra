@@ -20,7 +20,7 @@ Syntavra uses one canonical `SKILL.md` and several delivery adapters. The core P
 | Google Antigravity IDE | Native | `.agents/skills/syntavra` | `~/.gemini/config/skills/syntavra` | Mention/select the skill |
 | Google Antigravity CLI | Native | `.agent/skills/syntavra` | `~/.gemini/antigravity-cli/skills/syntavra` | `/skills` / mention the skill |
 | Windsurf Cascade | Native | `.windsurf/skills/syntavra` | `~/.codeium/windsurf/skills/syntavra` | `@syntavra` |
-| OpenCode | Native | `.opencode/skills/syntavra` | `~/.config/opencode/skills/syntavra` | Native `skill` tool |
+| OpenCode | Native (skill + MCP config) | `.opencode/skills/syntavra`; MCP entry `mcp.servers.syntavra` | `~/.config/opencode/skills/syntavra`; user MCP entry `mcp.servers.syntavra` | Native `skill` tool and `syntavra` MCP server; no hooks or plugins |
 | VS Code / GitHub Copilot | Native | `.github/skills/syntavra` | — | Mention the skill in Chat |
 | Cursor | Rule bridge | `.cursor/rules/syntavra.mdc` | User Rules UI | `@syntavra` / project rule |
 | Cline | Rule bridge | `.clinerules/00-syntavra.md` | Cline global Rules | Enable Syntavra rule |
@@ -30,6 +30,25 @@ Syntavra uses one canonical `SKILL.md` and several delivery adapters. The core P
 | Roo Code, Aider, Zed, Kiro, Qwen Code, Kimi CLI, Goose | Universal bridge | `AGENTS.md` | Tool-specific | Attach instructions or run CLI |
 
 For Codex MCP, the current user configuration is `~/.codex/config.toml`; a trusted project can use `.codex/config.toml`. User-scope Syntavra MCP configuration must remain project-dynamic. Project-scope configuration may bind to that exact project.
+
+### OpenCode V2 configuration
+
+OpenCode integration is the Agent Skill folder plus an MCP server entry. Syntavra does not install OpenCode hooks or plugins and does not claim native hook enforcement. `syntavra setup --apply` (or the repository installer) writes the skill folder and registers the server in the OpenCode V2 configuration under `mcp.servers.syntavra`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "syntavra": {
+        "type": "local",
+        "command": ["syntavra", "mcp"]
+      }
+    }
+  }
+}
+```
+
+To configure manually, add that entry to the OpenCode V2 configuration file and install the skill folder at the project or user path shown above. OpenCode support is contract-tested only (`CONTRACT_TESTED`); no live-integration certification is claimed.
 
 ## Installer
 

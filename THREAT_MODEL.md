@@ -46,8 +46,14 @@ Syntavra does not defend against a fully privileged local operating-system attac
 Live provider behavior, native host hook semantics, Roblox Studio transport, Creator Store,
 Blender, device simulation and DataStore migration require separate live certification.
 Internal tests and implementation benchmarks cannot inherit independent or public maturity.
+Rust remains retired (`rust_retired=true`, `rust_resume_allowed=false`): 174/245 public
+command paths are production-promoted native Rust routes and 71 remain, so the canonical
+parity claim is `DUAL_ENGINE_PARITY_INCOMPLETE`. The Python surface is implemented at
+245/245 public command paths and internally certified through 280 capabilities; internal
+certification does not establish external superiority, live integration or production
+maturity.
 
-## v0.3.0 unified runtime additions
+## 0.0.1 pre-release unified runtime additions
 
 ### Host configuration mutation
 

@@ -88,12 +88,12 @@ The historical R23-R37 evidence remains valid for its bounded contracts, but it 
 
 The canonical installed inventory now contains:
 
-- Python modules: **195**
-- Python public command paths: **245**
-- independent native Rust public command paths: **115**
-- remaining native Rust public command paths: **130**
-- native public-command coverage: **46.9387%**
-- Rust source modules: **83**
+- Python modules: **220**
+- Python public command paths: **245** (245/245 implemented; 280 Python capabilities internally certified)
+- production-promoted native Rust public command paths: **174** (Rust retired/frozen: `rust_retired=true`, `rust_resume_allowed=false`)
+- remaining native Rust public command paths: **71**
+- native public-command coverage: **71.0204%**
+- Rust source modules: **150**
 - Python-launcher bridge paths counted as native: **0**
 - full dual-engine claim: `DUAL_ENGINE_PARITY_INCOMPLETE`
 

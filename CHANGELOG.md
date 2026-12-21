@@ -7,7 +7,7 @@
 - Consolidated context compilation, repository watching, and code intelligence onto one SQLite structural graph; removed the duplicate JSON graph cache.
 - Added path-scoped incremental reindexing, natural-language symbol seeding, and a hard 1,500-token context-pack ceiling.
 - Added the `codex-ultra` mode alias backed by the real ultra profile and explicit 1,500-token context budget.
-- Added fail-closed pre-tool rewriting and expanded command-specific compaction to 70 surfaces.
+- Added fail-closed pre-tool rewriting and expanded command-specific compaction. The current runtime carries **118 rewrite rules** and **131 compactor registrations** over **10 selector functions**; earlier interim counts of 70 or 20 compactors are superseded.
 - Added six instant modes, host statusline, local savings ledger, transcript opportunity mining, and PWA dashboard.
 - Added safe prompt-cache layout, expiry, refresh, and amortization planning directly in the provider gateway.
 - Added incremental repository watching and code-graph analytics covering hierarchy, dead/untested code, PageRank, hotspots, cycles, coupling, provenance, risk, delete safety, refactoring, anti-patterns, and cross-repo contracts.
@@ -22,7 +22,7 @@
 - Repositioned Syntavra as a token and context optimization Agent Skill/runtime middleware, not a replacement coding agent.
 - Added one canonical MCP profile/tool registry, deterministic schema compilation and explicit native authorization/output pipeline.
 - Added token-source attribution with confidence levels and linkage to provider usage receipts.
-- Added twenty command-specific exact-preserving output compactors and task-aware repository context packs.
+- Added command-specific exact-preserving output compactors (originally twenty; now part of the 131-registration / 10-selector registry described above) and task-aware repository context packs.
 - Added evidence-level host metadata with Codex, Claude Code and Cursor as primary live-certification targets.
 - Added fail-closed external adapters and competitor-arm templates for SignalBench.
 - Added manual, provenance-aware npm/PyPI pre-release publication workflow; no registry publication or external result is claimed.
@@ -66,3 +66,11 @@ Syntavra remains version-locked to **0.0.1 / pre-release** until the repository 
 - Public product maturity: `PUBLIC_PRODUCT_MATURITY_NOT_PROVEN`
 
 Historical development labels remain available only through Git history. They are not current product, component or package identities.
+
+## Finalization round - 2026-12-21
+
+- **Honest parity claim:** replaced the unsubstantiated full-parity claim with `DUAL_ENGINE_PARITY_INCOMPLETE`. Historical note: the dual-engine contract and README had asserted `FULL_DUAL_ENGINE_PARITY_PROVEN`; that claim was unsupported because Rust is retired/frozen (`rust_retired=true`, `rust_resume_allowed=false`) and only 174/245 public command paths are production-promoted (71 remaining). The Python surface implements 245/245 public command paths and is internally certified through 280 capabilities. `tools/verify_dual_engine_public_surface.py` now derives its verdict from the freeze-guard, capability, authority, migration and post-completion contracts and rejects any full-parity claim while promotion is below 245 or Rust is retired.
+- **Version and identity alignment:** aligned stale `0.3.0` labels in `NOTICE`, `THREAT_MODEL.md`, runtime docstrings and docs to the owner-locked `0.0.1 / pre-release` identity; no version bump is authorized. Reconciled compactor counts to the current runtime (118 rewrite rules; 131 compactor registrations over 10 selector functions).
+- **OpenCode V2 integration:** OpenCode is documented as the Agent Skill folder plus an MCP server entry under `mcp.servers.syntavra` (`type: "local"`, `command: ["syntavra", "mcp"]`), written by `setup --apply` or added manually. No OpenCode hooks or plugins are installed or claimed; support remains contract-tested only.
+- **CLI `--` separator fix:** `run rewrite -- <command>` now drops the leading `--` before parsing, so `syntavra run rewrite -- env CI=1 git status` rewrites identically to the no-`--` form instead of returning an unchanged command. Regression tests cover the CLI/module path, direct engine calls and version identity.
+- **Test-suite stabilization:** Windows/Python 3.13 test-suite issues were stabilized with explicit platform and optional-dependency skips; internal and simulated fixtures remain labelled as internal evidence.
