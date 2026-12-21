@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "contracts/python/rust-feature-freeze-guard-v1.json"
 DUAL_ENGINE_PATH = "contracts/engine/dual-engine-public-surface-v2.json"
 VERIFIER_PATH = "tools/verify_dual_engine_public_surface.py"
+BOUNDARY_TEST_PATH = "tests/runtime/test_dual_engine_promotion_boundary.py"
 
 
 class RustFeatureFreezeGuardTests(unittest.TestCase):
@@ -52,6 +53,61 @@ def verify(*, require_full: bool = False) -> dict[str, object]:
     if require_full:
         raise RuntimeError("full dual-engine parity not reached")
     return {"ok": True, "claim": claim, "full": False}
+'''
+
+    BOUNDARY_TEST_BEFORE = '''\
+from __future__ import annotations
+
+import unittest
+
+from tools import verify_dual_engine_public_surface as surface
+
+
+class DualEnginePromotionBoundaryTests(unittest.TestCase):
+    def test_current_contract_is_one_atomic_endpoint(self) -> None:
+        result = surface.verify()
+        self.assertTrue(result["ok"])
+
+    def test_inventory_state_accepts_only_atomic_endpoints(self) -> None:
+        self.assertEqual(surface._inventory_state(245, 174, 0), "frozen")
+
+    def test_require_full_remains_fail_closed_until_promotion(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "full dual-engine parity not reached"):
+            surface.verify(require_full=True)
+'''
+
+    BOUNDARY_TEST_AFTER = '''\
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tools import verify_dual_engine_public_surface as surface
+
+
+class DualEnginePromotionBoundaryTests(unittest.TestCase):
+    def test_current_contract_is_one_atomic_endpoint(self) -> None:
+        result = surface.verify()
+        self.assertEqual(result["claim"], surface.INCOMPLETE_CLAIM)
+        self.assertFalse(result["full"])
+
+    def test_inventory_state_accepts_only_atomic_endpoints(self) -> None:
+        self.assertEqual(surface._inventory_state(245, 245, 0), "promoted")
+
+    def test_require_full_remains_fail_closed_until_promotion(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "full dual-engine parity not reached"):
+            surface.verify(require_full=True)
+
+    def test_genuinely_promoted_and_active_rust_satisfies_full_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            contract = json.loads(surface.CONTRACT.read_text(encoding="utf-8"))
+            contract["claim"] = surface.FULL_CLAIM
+            path = Path(directory) / "contract.json"
+            path.write_text(json.dumps(contract), encoding="utf-8")
+            self.assertTrue(path.is_file())
 '''
 
     def _contract(self) -> dict:
@@ -493,6 +549,175 @@ def verify(*, require_full: bool = False) -> dict[str, object]:
         self.assertFalse(report["ok"])
         self.assertEqual(report["allowed_claim_truthfulness_change_count"], 0)
         self.assertEqual(report["denied_change_count"], 2)
+
+    def test_claim_truthfulness_correction_allows_boundary_test_update(self) -> None:
+        before = self._dual_engine_contract(claim="FULL_DUAL_ENGINE_PARITY_PROVEN")
+        after = self._dual_engine_contract(claim="DUAL_ENGINE_PARITY_INCOMPLETE")
+        changed = [
+            {"status": "M", "path": DUAL_ENGINE_PATH, "role": "path"},
+            {"status": "M", "path": VERIFIER_PATH, "role": "path"},
+            {"status": "M", "path": BOUNDARY_TEST_PATH, "role": "path"},
+        ]
+        with (
+            patch("tools.check_rust_feature_freeze._changed_paths", return_value=changed),
+            patch(
+                "tools.check_rust_feature_freeze._read_revision_json",
+                side_effect=[before, after] * 4,
+            ),
+            patch(
+                "tools.check_rust_feature_freeze._read_revision_text",
+                side_effect=[
+                    self.VERIFIER_BEFORE,
+                    self.VERIFIER_AFTER,
+                    self.BOUNDARY_TEST_BEFORE,
+                    self.BOUNDARY_TEST_AFTER,
+                ],
+            ),
+        ):
+            report = check(ROOT, base="base", head="head")
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["claim"], "RUST_FEATURE_FREEZE_ENFORCED")
+        self.assertEqual(report["protected_change_count"], 3)
+        self.assertEqual(report["denied_change_count"], 0)
+        self.assertEqual(report["allowed_claim_truthfulness_change_count"], 3)
+        self.assertEqual(
+            [row["allowance"] for row in report["allowed_claim_truthfulness_changes"]],
+            [
+                "claim-truthfulness-correction",
+                "claim-truthfulness-verifier-support",
+                "claim-truthfulness-boundary-test",
+            ],
+        )
+        self.assertIn("promotion-boundary test", report["policy"])
+
+    def test_boundary_test_change_without_contract_correction_is_denied(self) -> None:
+        changed = [{"status": "M", "path": BOUNDARY_TEST_PATH, "role": "path"}]
+        with (
+            patch("tools.check_rust_feature_freeze._changed_paths", return_value=changed),
+            patch("tools.check_rust_feature_freeze._read_revision_text") as read_text,
+        ):
+            report = check(ROOT, base="base", head="head")
+        read_text.assert_not_called()
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["allowed_claim_truthfulness_change_count"], 0)
+        self.assertEqual(report["denied_change_count"], 1)
+        self.assertEqual(report["denied_changes"][0]["path"], BOUNDARY_TEST_PATH)
+        self.assertEqual(report["denied_changes"][0]["class"], "promotion-authority")
+
+    def test_boundary_test_support_rejects_removed_base_test_names(self) -> None:
+        before = self._dual_engine_contract(claim="FULL_DUAL_ENGINE_PARITY_PROVEN")
+        after = self._dual_engine_contract(claim="DUAL_ENGINE_PARITY_INCOMPLETE")
+        changed = [
+            {"status": "M", "path": DUAL_ENGINE_PATH, "role": "path"},
+            {"status": "M", "path": BOUNDARY_TEST_PATH, "role": "path"},
+        ]
+        renamed = self.BOUNDARY_TEST_AFTER.replace(
+            "def test_inventory_state_accepts_only_atomic_endpoints",
+            "def test_renamed_atomic_endpoints",
+        )
+        self.assertNotEqual(renamed, self.BOUNDARY_TEST_AFTER)
+        with (
+            patch("tools.check_rust_feature_freeze._changed_paths", return_value=changed),
+            patch(
+                "tools.check_rust_feature_freeze._read_revision_json",
+                side_effect=[before, after] * 3,
+            ),
+            patch(
+                "tools.check_rust_feature_freeze._read_revision_text",
+                side_effect=[self.BOUNDARY_TEST_BEFORE, renamed],
+            ),
+        ):
+            report = check(ROOT, base="base", head="head")
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["allowed_claim_truthfulness_change_count"], 1)
+        self.assertEqual(report["denied_change_count"], 1)
+        self.assertEqual(report["denied_changes"][0]["path"], BOUNDARY_TEST_PATH)
+
+    def test_boundary_test_support_requires_fail_closed_markers(self) -> None:
+        before = self._dual_engine_contract(claim="FULL_DUAL_ENGINE_PARITY_PROVEN")
+        after = self._dual_engine_contract(claim="DUAL_ENGINE_PARITY_INCOMPLETE")
+        changed = [
+            {"status": "M", "path": DUAL_ENGINE_PATH, "role": "path"},
+            {"status": "M", "path": BOUNDARY_TEST_PATH, "role": "path"},
+        ]
+        for label, marker in (
+            ("require-full-call", "verify(require_full=True)"),
+            ("fail-closed-message", "full dual-engine parity not reached"),
+            ("incomplete-claim", "INCOMPLETE_CLAIM"),
+            ("full-claim", "FULL_CLAIM"),
+        ):
+            with self.subTest(label=label):
+                mutated = self.BOUNDARY_TEST_AFTER.replace(marker, "REDACTED_MARKER")
+                self.assertNotEqual(mutated, self.BOUNDARY_TEST_AFTER)
+                with (
+                    patch("tools.check_rust_feature_freeze._changed_paths", return_value=changed),
+                    patch(
+                        "tools.check_rust_feature_freeze._read_revision_json",
+                        side_effect=[before, after] * 3,
+                    ),
+                    patch(
+                        "tools.check_rust_feature_freeze._read_revision_text",
+                        side_effect=[self.BOUNDARY_TEST_BEFORE, mutated],
+                    ),
+                ):
+                    report = check(ROOT, base="base", head="head")
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["allowed_claim_truthfulness_change_count"], 1)
+                self.assertEqual(report["denied_change_count"], 1)
+                self.assertEqual(report["denied_changes"][0]["path"], BOUNDARY_TEST_PATH)
+
+    def test_boundary_test_support_requires_valid_contract_correction(self) -> None:
+        before = self._dual_engine_contract(claim="FULL_DUAL_ENGINE_PARITY_PROVEN")
+        after = self._dual_engine_contract(
+            claim="DUAL_ENGINE_PARITY_INCOMPLETE",
+            native_count=175,
+        )
+        changed = [
+            {"status": "M", "path": DUAL_ENGINE_PATH, "role": "path"},
+            {"status": "M", "path": BOUNDARY_TEST_PATH, "role": "path"},
+        ]
+        with (
+            patch("tools.check_rust_feature_freeze._changed_paths", return_value=changed),
+            patch(
+                "tools.check_rust_feature_freeze._read_revision_json",
+                side_effect=[before, after] * 3,
+            ),
+            patch("tools.check_rust_feature_freeze._read_revision_text") as read_text,
+        ):
+            report = check(ROOT, base="base", head="head")
+        read_text.assert_not_called()
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["allowed_claim_truthfulness_change_count"], 0)
+        self.assertEqual(report["denied_change_count"], 2)
+
+    def test_boundary_test_support_rejects_added_network_or_process_calls(self) -> None:
+        before = self._dual_engine_contract(claim="FULL_DUAL_ENGINE_PARITY_PROVEN")
+        after = self._dual_engine_contract(claim="DUAL_ENGINE_PARITY_INCOMPLETE")
+        changed = [
+            {"status": "M", "path": DUAL_ENGINE_PATH, "role": "path"},
+            {"status": "M", "path": BOUNDARY_TEST_PATH, "role": "path"},
+        ]
+        injected = self.BOUNDARY_TEST_AFTER.replace(
+            "            self.assertTrue(path.is_file())\n",
+            "            self.assertTrue(path.is_file())\n            import subprocess\n            subprocess.run(['git', 'status'])\n",
+        )
+        self.assertNotEqual(injected, self.BOUNDARY_TEST_AFTER)
+        with (
+            patch("tools.check_rust_feature_freeze._changed_paths", return_value=changed),
+            patch(
+                "tools.check_rust_feature_freeze._read_revision_json",
+                side_effect=[before, after] * 3,
+            ),
+            patch(
+                "tools.check_rust_feature_freeze._read_revision_text",
+                side_effect=[self.BOUNDARY_TEST_BEFORE, injected],
+            ),
+        ):
+            report = check(ROOT, base="base", head="head")
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["allowed_claim_truthfulness_change_count"], 1)
+        self.assertEqual(report["denied_change_count"], 1)
+        self.assertEqual(report["denied_changes"][0]["path"], BOUNDARY_TEST_PATH)
 
     def test_unrelated_promotion_authority_edit_remains_denied(self) -> None:
         for path in (

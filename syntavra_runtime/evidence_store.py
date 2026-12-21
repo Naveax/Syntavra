@@ -404,5 +404,20 @@ class EvidenceStoreV2:
             pinned = int(db.execute("SELECT COUNT(*) FROM evidence_items WHERE pinned = 1").fetchone()[0])
         return {"ok": True, "items": items, "lineage": lineage, "journal": journal, "pinned": pinned}
 
+    def close(self) -> None:
+        """Release store resources deterministically.
+
+        Every operation uses a short-lived connection that is closed on exit, so
+        the store retains no open SQLite handle; ``close`` is idempotent and
+        makes lifecycle ownership explicit for callers and temporary-directory
+        cleanup on Windows.
+        """
+
+    def __enter__(self) -> EvidenceStoreV2:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
 
 __all__ = ["EvidenceStoreV2"]

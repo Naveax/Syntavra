@@ -370,6 +370,15 @@ class ProgrammaticExecutionPlane:
             raise TypeError("artifact is not a programmatic execution result")
         return json.loads(self.artifacts.read(reference.artifact_id).decode("utf-8"))
 
+    def close(self) -> None:
+        self.artifacts.close()
+
+    def __enter__(self) -> ProgrammaticExecutionPlane:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
 
 __all__ = [
     "ArtifactReference",

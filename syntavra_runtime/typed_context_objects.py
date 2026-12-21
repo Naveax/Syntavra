@@ -212,5 +212,14 @@ class TypedContextObjectStore:
     def stats(self) -> dict[str, Any]:
         return self.evidence.stats()
 
+    def close(self) -> None:
+        self.evidence.close()
+
+    def __enter__(self) -> TypedContextObjectStore:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
 
 __all__ = ["TYPE_SPECS", "TypedContextObject", "TypedContextObjectStore"]

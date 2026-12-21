@@ -70,6 +70,7 @@ def _classify(path: str, contract: dict[str, Any]) -> str | None:
 
 _DUAL_ENGINE_SURFACE = "contracts/engine/dual-engine-public-surface-v2.json"
 _DUAL_ENGINE_VERIFIER = "tools/verify_dual_engine_public_surface.py"
+_DUAL_ENGINE_BOUNDARY_TEST = "tests/runtime/test_dual_engine_promotion_boundary.py"
 _FALSE_FULL_PARITY_CLAIM = "FULL_DUAL_ENGINE_PARITY_PROVEN"
 _TRUTHFULNESS_CORRECTION_CLAIMS = frozenset({"DUAL_ENGINE_PARITY_INCOMPLETE"})
 _NATIVE_MONOTONE_KEYS = frozenset(
@@ -103,6 +104,23 @@ _VERIFIER_FORBIDDEN_ADDED_PATTERNS = (
         r"|subprocess\.|os\.system|os\.remove|os\.unlink|sys\.exit"
         r"|exec|eval)\s*\("
     ),
+)
+_BOUNDARY_TEST_REQUIRED_MARKERS = (
+    "verify(require_full=True)",
+    "full dual-engine parity not reached",
+    "INCOMPLETE_CLAIM",
+    "FULL_CLAIM",
+)
+_BOUNDARY_TEST_FORBIDDEN_ADDED_PATTERNS = (
+    re.compile(
+        r"(?i)\b(?:from|import)\s+(?:subprocess|socket|urllib|http|requests|httpx"
+        r"|aiohttp|ftplib|smtplib|ctypes|importlib)\b"
+    ),
+    re.compile(
+        r"(?i)\b(?:subprocess|socket|urllib|http\.client|requests|httpx|aiohttp"
+        r"|ftplib|smtplib|ctypes|importlib)\s*\."
+    ),
+    re.compile(r"(?i)\b(?:os\.system|os\.popen|os\.exec\w*|pty\.spawn|__import__|exec|eval|compile)\s*\("),
 )
 
 
@@ -316,6 +334,60 @@ def _is_verifier_truthfulness_support(repo: Path, *, base: str, head: str) -> bo
     return True
 
 
+def _is_boundary_test_truthfulness_support(
+    repo: Path, *, base: str, head: str
+) -> bool:
+    """Allow only a test-only boundary update paired with the contract correction.
+
+    The boundary test must still parse, preserve every base test function name,
+    keep asserting fail-closed require-full behavior and both claim constants,
+    and add no network, dynamic-execution, or subprocess calls. Head code is
+    inspected statically and never executed by the guard.
+    """
+    try:
+        before_source = _read_revision_text(repo, base, _DUAL_ENGINE_BOUNDARY_TEST)
+        after_source = _read_revision_text(repo, head, _DUAL_ENGINE_BOUNDARY_TEST)
+    except Exception:
+        return False
+    if not before_source.strip() or before_source == after_source:
+        return False
+    try:
+        before_tree = ast.parse(before_source)
+        after_tree = ast.parse(after_source)
+    except SyntaxError:
+        return False
+
+    def _test_function_names(tree: ast.Module) -> set[str]:
+        return {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test")
+        }
+
+    before_tests = _test_function_names(before_tree)
+    if not before_tests or not before_tests <= _test_function_names(after_tree):
+        return False
+    if not all(marker in after_source for marker in _BOUNDARY_TEST_REQUIRED_MARKERS):
+        return False
+
+    for raw in difflib.unified_diff(
+        before_source.splitlines(),
+        after_source.splitlines(),
+        lineterm="",
+        n=0,
+    ):
+        if not raw.startswith("+") or raw.startswith("+++"):
+            continue
+        line = raw[1:]
+        if line.lstrip().startswith("#"):
+            continue
+        code = line.split("#", 1)[0]
+        if any(pattern.search(code) for pattern in _BOUNDARY_TEST_FORBIDDEN_ADDED_PATTERNS):
+            return False
+    return True
+
+
 def _claim_truthfulness_allowance(
     repo: Path,
     *,
@@ -331,7 +403,7 @@ def _claim_truthfulness_allowance(
         if _is_claim_truthfulness_correction(repo, base=base, head=head):
             return "claim-truthfulness-correction"
         return None
-    if path != _DUAL_ENGINE_VERIFIER:
+    if path not in {_DUAL_ENGINE_VERIFIER, _DUAL_ENGINE_BOUNDARY_TEST}:
         return None
     contract_corrected = any(
         candidate.get("path") == _DUAL_ENGINE_SURFACE
@@ -340,10 +412,16 @@ def _claim_truthfulness_allowance(
         and _is_claim_truthfulness_correction(repo, base=base, head=head)
         for candidate in changes
     )
-    if contract_corrected and _is_verifier_truthfulness_support(
+    if not contract_corrected:
+        return None
+    if path == _DUAL_ENGINE_VERIFIER and _is_verifier_truthfulness_support(
         repo, base=base, head=head
     ):
         return "claim-truthfulness-verifier-support"
+    if path == _DUAL_ENGINE_BOUNDARY_TEST and _is_boundary_test_truthfulness_support(
+        repo, base=base, head=head
+    ):
+        return "claim-truthfulness-boundary-test"
     return None
 
 
@@ -522,7 +600,8 @@ def check(
             "Python COMPLETE does not auto-resume Rust; native feature work and Remaining-71 parity work remain frozen while Rust is retired. "
             "Canonical Python public-surface metadata synchronization and fail-closed claim truthfulness corrections "
             "(a false FULL_DUAL_ENGINE_PARITY_PROVEN claim downgraded to DUAL_ENGINE_PARITY_INCOMPLETE with only unchanged or reduced native/bridge coverage, "
-            "optionally paired with verifier changes that preserve existing checks and add no authority relaxation or side effects) "
+            "optionally paired with verifier changes that preserve existing checks and add no authority relaxation or side effects, "
+            "and with the protected promotion-boundary test updated only to assert truthful incomplete/fail-closed semantics while preserving all base test names and adding no network/exec/subprocess side effects) "
             "are the only content-scoped promotion-authority exceptions; explicit maintenance exceptions never grant production promotion."
         ),
     }

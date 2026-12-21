@@ -89,47 +89,47 @@ def _runtime_smoke() -> dict[str, Any]:
     digests: set[str] = set()
     universal_ids: set[str] = set()
     with tempfile.TemporaryDirectory() as directory:
-        store = TypedContextObjectStore(Path(directory) / "typed.sqlite3")
-        for object_type in TYPE_SPECS:
-            value = TypedContextObject(
-                object_type=object_type,
-                representation="exact",
-                payload=_fixture(object_type),
-                metadata={"certifier": object_type},
-            )
-            decoded = TypedContextObject.from_dict(value.to_dict())
-            _require(decoded == value, f"{object_type}: deterministic typed roundtrip failed")
-            digests.add(value.object_sha256)
-            receipt = store.put(
-                value,
-                provenance=ContextProvenance(source="typed-context-certifier", repository_commit="fixture"),
-                recovery=(RecoveryHandle(kind="artifact", locator={"object_type": object_type}, integrity="a" * 64),),
-                observed_at="2026-08-18T00:00:00+00:00",
-            )
-            universal_ids.add(str(receipt["item_id"]))
-            _require(store.require(str(receipt["item_id"])) == value, f"{object_type}: EvidenceStore facade roundtrip failed")
-            _require(store.verify_item(str(receipt["item_id"]))["ok"] is True, f"{object_type}: stored universal integrity failed")
+        with TypedContextObjectStore(Path(directory) / "typed.sqlite3") as store:
+            for object_type in TYPE_SPECS:
+                value = TypedContextObject(
+                    object_type=object_type,
+                    representation="exact",
+                    payload=_fixture(object_type),
+                    metadata={"certifier": object_type},
+                )
+                decoded = TypedContextObject.from_dict(value.to_dict())
+                _require(decoded == value, f"{object_type}: deterministic typed roundtrip failed")
+                digests.add(value.object_sha256)
+                receipt = store.put(
+                    value,
+                    provenance=ContextProvenance(source="typed-context-certifier", repository_commit="fixture"),
+                    recovery=(RecoveryHandle(kind="artifact", locator={"object_type": object_type}, integrity="a" * 64),),
+                    observed_at="2026-08-18T00:00:00+00:00",
+                )
+                universal_ids.add(str(receipt["item_id"]))
+                _require(store.require(str(receipt["item_id"])) == value, f"{object_type}: EvidenceStore facade roundtrip failed")
+                _require(store.verify_item(str(receipt["item_id"]))["ok"] is True, f"{object_type}: stored universal integrity failed")
 
-        sample_ids: set[str] = set()
-        for representation in EXPECTED_REPRESENTATIONS:
-            value = TypedContextObject("SearchResultSet", representation, _fixture("SearchResultSet"))
-            item = value.to_universal(provenance=ContextProvenance(source="typed-context-certifier"))
-            _require(TypedContextObject.from_universal(item) == value, f"{representation}: Universal roundtrip failed")
-            sample_ids.add(item.item_id)
-        _require(len(sample_ids) == len(EXPECTED_REPRESENTATIONS), "representations do not produce distinct universal identities")
+            sample_ids: set[str] = set()
+            for representation in EXPECTED_REPRESENTATIONS:
+                value = TypedContextObject("SearchResultSet", representation, _fixture("SearchResultSet"))
+                item = value.to_universal(provenance=ContextProvenance(source="typed-context-certifier"))
+                _require(TypedContextObject.from_universal(item) == value, f"{representation}: Universal roundtrip failed")
+                sample_ids.add(item.item_id)
+            _require(len(sample_ids) == len(EXPECTED_REPRESENTATIONS), "representations do not produce distinct universal identities")
 
-        secret_rejected = False
-        try:
-            store.put(
-                TypedContextObject("FileSnapshot", "exact", {"path": "secret.txt", "content": "sk-proj-" + "A" * 32}),
-                provenance=ContextProvenance(source="typed-context-certifier"),
-            )
-        except ValueError:
-            secret_rejected = True
-        _require(secret_rejected, "typed store bypassed Evidence Store secret policy")
+            secret_rejected = False
+            try:
+                store.put(
+                    TypedContextObject("FileSnapshot", "exact", {"path": "secret.txt", "content": "sk-proj-" + "A" * 32}),
+                    provenance=ContextProvenance(source="typed-context-certifier"),
+                )
+            except ValueError:
+                secret_rejected = True
+            _require(secret_rejected, "typed store bypassed Evidence Store secret policy")
 
-        stats = store.stats()
-        _require(stats["items"] == len(TYPE_SPECS), "typed store persisted unexpected item count")
+            stats = store.stats()
+            _require(stats["items"] == len(TYPE_SPECS), "typed store persisted unexpected item count")
     return {
         "declared_object_types": len(TYPE_SPECS),
         "all_types_roundtrip": len(digests) == len(TYPE_SPECS),
