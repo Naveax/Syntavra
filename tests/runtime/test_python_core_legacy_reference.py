@@ -77,7 +77,7 @@ class PythonCoreLegacyReferenceArchitectureTests(unittest.TestCase):
 
     def test_behavior_freeze_parser_pack_is_exact_pinned(self) -> None:
         pyproject = tomllib.loads((self.repo / "pyproject.toml").read_text(encoding="utf-8"))
-        required = "tree-sitter-language-pack==1.16.2"
+        required = "tree-sitter-language-pack==1.29.0"
         self.assertIn(required, pyproject["project"]["dependencies"])
         self.assertIn(required, pyproject["project"]["optional-dependencies"]["code-intelligence"])
         self.assertNotIn("tree-sitter-language-pack>=0.9", pyproject["project"]["dependencies"])
