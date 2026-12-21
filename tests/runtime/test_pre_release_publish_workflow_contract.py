@@ -78,7 +78,7 @@ class PreReleasePublishWorkflowContractTests(unittest.TestCase):
         self.assertIn("production_versions_must_be_available': True", text)
         self.assertRegex(
             text,
-            r"(?s)actions/setup-node@820762786026740c76f36085b0efc47a31fe5020.*?node-version: '22'.*?Probe live registry version availability",
+            r"(?s)actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce.*?node-version: '22'.*?Probe live registry version availability",
         )
 
     def test_external_actions_are_immutable_full_sha_pins(self) -> None:
@@ -91,10 +91,10 @@ class PreReleasePublishWorkflowContractTests(unittest.TestCase):
         expected = {
             "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
             "actions/setup-python": "a26af69be951a213d495a4c3e4e4022e16d87065",
-            "actions/setup-node": "820762786026740c76f36085b0efc47a31fe5020",
+            "actions/setup-node": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
             "actions/upload-artifact": "ea165f8d65b6e75b540449e92b4886f43607fa02",
-            "actions/download-artifact": "3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
-            "pypa/gh-action-pypi-publish": "dc37677b2e1c63e2034f94d8a5b11f265b73ba33",
+            "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "pypa/gh-action-pypi-publish": "7245906fb61fa33a13554f9d5fb856fe61758086",
         }
         observed: dict[str, set[str]] = {}
         for ref in external:
@@ -127,7 +127,7 @@ class PreReleasePublishWorkflowContractTests(unittest.TestCase):
         ):
             self.assertIn(target, text)
 
-        self.assertIn("pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33", text)
+        self.assertIn("pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086", text)
         self.assertGreaterEqual(text.count("npm publish \"$package\" --tag next --access public --provenance"), 2)
         rust_commands = (
             "cargo +1.82.0 publish --locked -p syntavra-contracts",
