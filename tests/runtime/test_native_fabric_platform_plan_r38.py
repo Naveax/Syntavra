@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.runtime.test_native_install_r38 import _first_difference, _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -84,7 +85,7 @@ def _assert_equal(
 def _snapshot(project: Path) -> dict[str, Any]:
     database = project / "state" / "competitive-fabric.sqlite3"
     assert database.is_file(), database
-    with sqlite3.connect(database) as connection:
+    with open_sqlite(database) as connection:
         tables = [
             row[0]
             for row in connection.execute(

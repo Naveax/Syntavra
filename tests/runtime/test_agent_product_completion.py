@@ -16,6 +16,7 @@ from syntavra_runtime.autonomous_agent import AgentMode, AgentTask
 from syntavra_runtime.model_gateway import SequenceModelGateway
 from syntavra_runtime.project_model import ProjectModel
 from syntavra_runtime.repository_query import RepositoryQueryEngine
+from tests.runtime.sqlite_support import open_sqlite
 
 
 def test_structured_edit_compiler_is_exact_and_git_apply_compatible(tmp_path: Path) -> None:
@@ -46,7 +47,7 @@ def test_structured_edit_compiler_is_exact_and_git_apply_compatible(tmp_path: Pa
 
 def test_repository_query_connection_is_closed(tmp_path: Path) -> None:
     database = tmp_path / "graph.sqlite3"
-    with sqlite3.connect(database) as db:
+    with open_sqlite(database) as db:
         db.executescript(
             """
             CREATE TABLE nodes (

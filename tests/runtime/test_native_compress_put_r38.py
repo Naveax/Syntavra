@@ -13,6 +13,7 @@ import pytest
 
 from tests.runtime.test_native_backup_create_r38 import _environment
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 ID_RE = re.compile(r"ccr-[0-9a-f]{32}")
@@ -436,7 +437,7 @@ def test_native_compress_put_invalid_json_fails_before_evidence_write(
     assert completed.returncode != 0
     assert (state / "compression.sqlite3").is_file()
     assert (state / "evidence" / "evidence.sqlite3").is_file()
-    with sqlite3.connect(state / "compression.sqlite3") as connection:
+    with open_sqlite(state / "compression.sqlite3") as connection:
         assert connection.execute("SELECT COUNT(*) FROM compressions").fetchone()[0] == 0
-    with sqlite3.connect(state / "evidence" / "evidence.sqlite3") as connection:
+    with open_sqlite(state / "evidence" / "evidence.sqlite3") as connection:
         assert connection.execute("SELECT COUNT(*) FROM evidence_objects").fetchone()[0] == 0

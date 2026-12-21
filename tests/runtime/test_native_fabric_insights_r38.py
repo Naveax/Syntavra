@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -63,7 +64,7 @@ def _database(project: Path) -> Path:
 def _snapshot(project: Path) -> dict[str, Any]:
     database = _database(project)
     assert database.is_file(), database
-    with sqlite3.connect(database) as connection:
+    with open_sqlite(database) as connection:
         tables = [
             row[0]
             for row in connection.execute(
@@ -93,7 +94,7 @@ def _snapshot(project: Path) -> dict[str, Any]:
 def _seed(project: Path, rows: list[tuple[Any, ...]]) -> None:
     database = _database(project)
     assert database.is_file(), database
-    with sqlite3.connect(database) as connection:
+    with open_sqlite(database) as connection:
         connection.executemany(
             """
             INSERT INTO fabric_events(

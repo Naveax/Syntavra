@@ -20,7 +20,7 @@ def test_installed_python_surface_is_authoritative_and_exact() -> None:
         json.dumps(commands, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
-    assert surface["module_count"] == 195
+    assert surface["module_count"] == 220
     assert len(commands) == 245
     assert digest == "7bd02c46ba9209504c4b1842c9ad30e28151ce14a0f5c5d545daff960f9899aa"
     assert surface["authoritative"]["cli_commands"] is True

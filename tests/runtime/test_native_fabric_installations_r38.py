@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.runtime.test_native_install_r38 import _first_difference, _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -101,7 +102,7 @@ def _assert_equal(
 def _snapshot(project: Path) -> dict[str, Any]:
     database = _database(project)
     assert database.is_file(), database
-    with sqlite3.connect(database) as connection:
+    with open_sqlite(database) as connection:
         tables = [
             row[0]
             for row in connection.execute(
@@ -134,7 +135,7 @@ def _seed(project: Path, home: Path) -> None:
         ("tx-mid", "cursor", "user", str(home), "rolled-back", "{}", 20.0, 21.0),
         ("tx-new", "codex", "project", str(project), "applied", "{}", 30.0, 31.0),
     ]
-    with sqlite3.connect(_database(project)) as connection:
+    with open_sqlite(_database(project)) as connection:
         connection.executemany(
             """
             INSERT INTO host_install_transactions(
@@ -284,7 +285,7 @@ def test_native_fabric_installations_incomplete_skill_fails_after_state_init(
         assert completed.returncode != 0
         assert _database(project).is_file()
         assert (project / "state" / "host-installations").is_dir()
-        with sqlite3.connect(_database(project)) as connection:
+        with open_sqlite(_database(project)) as connection:
             tables = {
                 row[0]
                 for row in connection.execute(

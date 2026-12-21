@@ -5,6 +5,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 from syntavra_runtime.agent_runtime import GatewayPatchProvider
 from syntavra_runtime.artifacts import ArtifactStore
 from syntavra_runtime.canonical_graph import CanonicalRepositoryGraph
@@ -17,6 +19,22 @@ from syntavra_runtime.terminal_engine import TerminalOutputEngine
 from syntavra_runtime.autonomous_agent import AgentMode, AgentTask
 
 
+def _optional_tree_sitter_available() -> bool:
+    import importlib.util
+
+    return all(
+        importlib.util.find_spec(name) is not None
+        for name in ("tree_sitter", "tree_sitter_language_pack", "tree_sitter_c_sharp")
+    )
+
+
+@pytest.mark.skipif(
+    not _optional_tree_sitter_available(),
+    reason=(
+        "optional tree-sitter dependencies are not installed "
+        "(tree_sitter, tree_sitter_language_pack, tree_sitter_c_sharp)"
+    ),
+)
 def test_canonical_graph_uses_indexed_query_and_tree_sitter(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()

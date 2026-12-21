@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.runtime.rust_support import selector_binary as _selector_binary
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,20 +18,8 @@ def _tree(project: Path) -> list[str]:
 
 
 def _engine(engine: str, project: Path) -> Any:
-    if engine == "rust" and shutil.which("cargo") is None:
-        pytest.skip("Cargo is required for the real Rust binary differential")
     argv = (
-        [
-            "cargo",
-            "run",
-            "--quiet",
-            "--locked",
-            "--bin",
-            "syntavra",
-            "--",
-            "--engine",
-            "rust",
-        ]
+        [str(_selector_binary()), "--engine", "rust"]
         if engine == "rust"
         else [
             sys.executable,

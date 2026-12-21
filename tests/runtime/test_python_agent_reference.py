@@ -1,11 +1,27 @@
 from __future__ import annotations
 
+import shutil
 import unittest
 from pathlib import Path
 
 from tools.certify_python_agent_reference import certify
 
 
+def _missing_prerequisites() -> str:
+    missing = [tool for tool in ("git", "make") if shutil.which(tool) is None]
+    if not missing:
+        return ""
+    return (
+        "Python agent reference certification requires "
+        + ", ".join(missing)
+        + " (the certifier fixture is make/git based)"
+    )
+
+
+_MISSING_PREREQUISITES = _missing_prerequisites()
+
+
+@unittest.skipIf(bool(_MISSING_PREREQUISITES), _MISSING_PREREQUISITES)
 class PythonAgentReferenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

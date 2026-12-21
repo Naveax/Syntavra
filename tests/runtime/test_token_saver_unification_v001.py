@@ -159,6 +159,14 @@ class TokenSaverUnificationV001Tests(unittest.TestCase):
 
     def test_external_signalbench_adapter_requires_real_bound_output(self) -> None:
         adapter = Path("benchmarks/signalbench/adapters/external_cli.py").resolve()
+        repo_root = Path(__file__).resolve().parents[2]
+        base_env = dict(os.environ)
+        existing_pythonpath = base_env.get("PYTHONPATH")
+        base_env["PYTHONPATH"] = (
+            str(repo_root)
+            if not existing_pythonpath
+            else os.pathsep.join((str(repo_root), existing_pythonpath))
+        )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             workspace = root / "workspace"
@@ -182,7 +190,7 @@ class TokenSaverUnificationV001Tests(unittest.TestCase):
             missing = subprocess.run(
                 [sys.executable, str(adapter), "--product", "missing", "--request", str(request),
                  "--output", str(output), "--workspace", str(workspace)],
-                cwd=Path.cwd(), capture_output=True, text=True, check=False,
+                cwd=Path.cwd(), env=base_env, capture_output=True, text=True, check=False,
             )
             self.assertEqual(missing.returncode, 2)
             self.assertFalse(output.exists())
@@ -194,7 +202,7 @@ class TokenSaverUnificationV001Tests(unittest.TestCase):
                 "path.write_text(json.dumps({'metrics': {'fresh_input_tokens': 10, 'cached_input_tokens': 2, 'output_tokens': 3, 'reasoning_tokens': 1, 'quota_cost': 0.01}, 'provider_receipt': {'provider': 'test', 'model': 'test', 'request_id': 'req', 'response_hash': 'a'*64}}))\n",
                 encoding="utf-8",
             )
-            env = dict(os.environ)
+            env = dict(base_env)
             env["SYNTAVRA_SIGNALBENCH_FAKE_COMMAND_JSON"] = json.dumps([sys.executable, str(fake)])
             completed = subprocess.run(
                 [sys.executable, str(adapter), "--product", "fake", "--request", str(request),

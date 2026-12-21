@@ -22,6 +22,7 @@ from tests.runtime.test_native_backup_verify_r38 import (
     _run_verify,
 )
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -79,7 +80,7 @@ def _prepare_target(state: Path) -> None:
     nested.mkdir(parents=True, exist_ok=True)
     (nested / "data.txt").write_text("stale target payload\n", encoding="utf-8")
     (state / "extra.txt").write_text("must survive restore\n", encoding="utf-8")
-    with sqlite3.connect(state / "runtime.sqlite3") as connection:
+    with open_sqlite(state / "runtime.sqlite3") as connection:
         connection.execute("CREATE TABLE old_records(id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
         connection.execute("INSERT INTO old_records(value) VALUES('before-restore')")
 
@@ -112,7 +113,7 @@ def _assert_state_matches_manifest(state: Path, extracted: Path, manifest: dict[
         assert hashlib.sha256(restored.read_bytes()).hexdigest() == expected["sha256"]
     assert (state / "extra.txt").read_text(encoding="utf-8") == "must survive restore\n"
     assert not list(state.rglob("*.restore-tmp"))
-    with sqlite3.connect(state / "runtime.sqlite3") as connection:
+    with open_sqlite(state / "runtime.sqlite3") as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("SELECT value FROM records").fetchall() == [
             ("sqlite-backup-ok",)
@@ -134,7 +135,7 @@ def _inspect_rollback(rollback: Path, project: Path, destination: Path) -> None:
     assert (extracted / "config.json").read_text(encoding="utf-8") == '{"enabled":false}\n'
     assert (extracted / "nested/data.txt").read_text(encoding="utf-8") == "stale target payload\n"
     assert (extracted / "extra.txt").read_text(encoding="utf-8") == "must survive restore\n"
-    with sqlite3.connect(extracted / "runtime.sqlite3") as connection:
+    with open_sqlite(extracted / "runtime.sqlite3") as connection:
         assert connection.execute("SELECT value FROM old_records").fetchall() == [
             ("before-restore",)
         ]
@@ -250,7 +251,7 @@ def test_native_backup_restore_encrypted_cross_engine_apply(tmp_path: Path) -> N
         assert value["restored"] == created["files"]
         assert (target / "config.json").read_text(encoding="utf-8") == '{"enabled": true}\n'
         assert (target / "nested/data.txt").read_text(encoding="utf-8") == "exact backup payload\n"
-        with sqlite3.connect(target / "runtime.sqlite3") as connection:
+        with open_sqlite(target / "runtime.sqlite3") as connection:
             assert connection.execute("SELECT value FROM records").fetchall() == [
                 ("sqlite-backup-ok",)
             ]

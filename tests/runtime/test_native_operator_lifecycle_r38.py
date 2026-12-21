@@ -14,32 +14,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@lru_cache(maxsize=1)
 def _selector_binary() -> Path:
-    selected = os.environ.get("SYNTAVRA_R38_SELECTOR")
-    if selected:
-        path = Path(selected)
-        assert path.is_file(), path
-        return path
-    if shutil.which("cargo") is None:
-        pytest.skip("Cargo is required for the real Rust binary differential")
-    completed = subprocess.run(
-        ["cargo", "build", "--quiet", "--locked", "--bin", "syntavra"],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    assert completed.returncode == 0, {
-        "returncode": completed.returncode,
-        "stdout": completed.stdout,
-        "stderr": completed.stderr,
-    }
-    suffix = ".exe" if sys.platform == "win32" else ""
-    path = ROOT / "target" / "debug" / f"syntavra{suffix}"
-    assert path.is_file(), path
-    return path
+    from tests.runtime.rust_support import selector_binary
+
+    return selector_binary()
 
 
 def _run(

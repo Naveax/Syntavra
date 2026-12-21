@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -76,7 +77,7 @@ def _normalize(value: dict[str, Any], state: Path) -> dict[str, Any]:
 
 def _database_rows(state: Path) -> list[tuple[Any, ...]]:
     path = state / "unified" / "artifacts" / "artifacts.sqlite3"
-    with sqlite3.connect(path) as db:
+    with open_sqlite(path) as db:
         return db.execute(
             """
             SELECT artifact_id,sha256,media_type,kind,byte_count,

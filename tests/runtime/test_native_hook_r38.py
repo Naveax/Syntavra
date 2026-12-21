@@ -11,6 +11,7 @@ from typing import Any
 from syntavra_runtime.evidence import EvidenceStore
 from syntavra_runtime.util import stable_project_id
 from tests.runtime.test_native_install_r38 import _assert_equal, _normalized, _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -209,7 +210,7 @@ def test_native_hook_post_small_exact_capture_matches_python(tmp_path: Path) -> 
     )
     assert store.get(capture["exact_handle"]) == b"hello-hook"
 
-    with sqlite3.connect(rust_project / "state" / "tool-externalization.sqlite3") as db:
+    with open_sqlite(rust_project / "state" / "tool-externalization.sqlite3") as db:
         row = db.execute(
             "SELECT artifact_id,content_hash,segment_count,quality_gate_passed "
             "FROM ext_artifacts WHERE artifact_id=?",

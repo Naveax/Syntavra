@@ -9,6 +9,7 @@ from typing import Any
 
 from tests.runtime.test_native_backup_create_r38 import _environment
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -57,7 +58,7 @@ def _json(completed: subprocess.CompletedProcess[str]) -> dict[str, Any]:
 
 def _initialize_manual_database(state: Path) -> None:
     state.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(state / "compression.sqlite3") as connection:
+    with open_sqlite(state / "compression.sqlite3") as connection:
         connection.executescript(
             """
             PRAGMA foreign_keys=ON;
@@ -218,7 +219,7 @@ def test_native_compress_describe_missing_id_initializes_native_foundation(
     assert completed.returncode != 0
     assert (state / "compression.sqlite3").is_file()
     assert (state / "evidence" / "evidence.sqlite3").is_file()
-    with sqlite3.connect(state / "compression.sqlite3") as connection:
+    with open_sqlite(state / "compression.sqlite3") as connection:
         tables = {
             row[0]
             for row in connection.execute(
@@ -234,7 +235,7 @@ def test_native_compress_describe_rejects_invalid_metadata_json(
     project = tmp_path / "project"
     state = tmp_path / "invalid-state"
     _initialize_manual_database(state)
-    with sqlite3.connect(state / "compression.sqlite3") as connection:
+    with open_sqlite(state / "compression.sqlite3") as connection:
         connection.execute(
             "UPDATE compressions SET metadata_json='{' WHERE compression_id=?",
             ("ccr-deterministic",),

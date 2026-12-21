@@ -28,7 +28,7 @@ class SignalBenchPythonProductV1Tests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         subprocess.run(["git", "-C", str(repo), "config", "user.email", "signalbench@example.invalid"], check=True)
         subprocess.run(["git", "-C", str(repo), "config", "user.name", "SignalBench Fixture"], check=True)
-        (repo / "fixture.txt").write_text("fixture\n", encoding="utf-8")
+        (repo / "fixture.txt").write_text("fixture\n", encoding="utf-8", newline="\n")
         subprocess.run(["git", "-C", str(repo), "add", "--", "fixture.txt"], check=True)
         subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "fixture"], check=True)
         commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()

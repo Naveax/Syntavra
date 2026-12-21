@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.runtime.rust_support import selector_binary as _selector_binary
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,17 +40,9 @@ def _python(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def _rust(*arguments: str) -> subprocess.CompletedProcess[str]:
-    if shutil.which("cargo") is None:
-        pytest.skip("Cargo is required for the native mode differential")
     return _run(
         [
-            "cargo",
-            "run",
-            "--quiet",
-            "--locked",
-            "--bin",
-            "syntavra",
-            "--",
+            str(_selector_binary()),
             "--engine",
             "rust",
             *arguments,
