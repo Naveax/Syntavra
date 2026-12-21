@@ -76,7 +76,12 @@ def _load_json(path: Path) -> dict[str, object]:
 
 
 def _promotion_state() -> dict[str, object]:
-    """Derive Rust promotion/retirement state from the canonical registries."""
+    """Derive Rust production-promotion/retirement state from canonical registries.
+
+    Implementation coverage and production promotion are separate facts: the
+    Rust implementation inventory can cover the whole public surface while
+    promotion remains frozen below it and Rust stays retired.
+    """
 
     freeze = _load_json(FREEZE_GUARD_CONTRACT)
     registry = _load_json(CAPABILITY_REGISTRY)
@@ -130,6 +135,10 @@ def _promotion_state() -> dict[str, object]:
         migration_remaining = int(rust_baseline["expected_remaining"])
         authority_promoted = int(authority_expected["rust_promoted_native_routes"])
         authority_remaining = int(authority_expected["remaining_routes"])
+        authority_implemented = int(authority_expected["rust_implemented_native_routes"])
+        authority_implementation_missing = int(
+            authority_expected["rust_implementation_missing_routes"]
+        )
         authority_public_routes = int(authority_expected["public_routes"])
         authority_python_owners = int(authority_expected["python_execution_owners"])
     except (KeyError, TypeError, ValueError) as exc:
@@ -150,6 +159,13 @@ def _promotion_state() -> dict[str, object]:
         raise RuntimeError("Rust promotion baseline drift between freeze guard and Python authority")
     if implementation_coverage != total:
         raise RuntimeError("Rust implementation coverage baseline drift")
+    if (
+        authority_implemented != implementation_coverage
+        or authority_implementation_missing != total - implementation_coverage
+    ):
+        raise RuntimeError(
+            "Rust implementation inventory drift between freeze guard and Python authority"
+        )
     if authority_python_owners != total:
         raise RuntimeError("Python executable surface authority drift")
 
@@ -169,6 +185,17 @@ def _promotion_state() -> dict[str, object]:
             f"Python post-completion certification drift: expected 280, got {certified_through}"
         )
 
+    rust_retired = (
+        bool(freeze_policy["rust_retired"])
+        and bool(freeze_post["rust_retired"])
+        and bool(complete["rust_retired"])
+    )
+    rust_resume_allowed = bool(freeze_expected["rust_resume_allowed"]) or bool(
+        complete["rust_resume_allowed"]
+    )
+    if rust_retired and rust_resume_allowed:
+        raise RuntimeError("Rust retirement state is inconsistent with resume authority")
+
     return {
         "python_complete": bool(complete.get("ready")),
         "python_surface_implemented_count": total,
@@ -176,11 +203,8 @@ def _promotion_state() -> dict[str, object]:
         "rust_production_promoted_count": promoted,
         "rust_remaining_count": remaining,
         "rust_implementation_coverage_count": implementation_coverage,
-        "rust_retired": bool(freeze_policy["rust_retired"])
-        and bool(freeze_post["rust_retired"])
-        and bool(complete["rust_retired"]),
-        "rust_resume_allowed": bool(freeze_expected["rust_resume_allowed"])
-        or bool(complete["rust_resume_allowed"]),
+        "rust_retired": rust_retired,
+        "rust_resume_allowed": rust_resume_allowed,
         "atomic_promotion_target": atomic_target,
         "expected_public_command_count": total,
     }
@@ -272,11 +296,32 @@ def verify(*, require_full: bool = False) -> dict[str, object]:
     promoted = int(promotion["rust_production_promoted_count"])
     remaining = int(promotion["rust_remaining_count"])
     rust_retired = bool(promotion["rust_retired"])
+    implementation_complete = inventory_state == "promoted"
+    missing_count = total - native_count
+
+    if promoted < 0 or remaining < 0 or promoted > total or promoted + remaining != total:
+        raise RuntimeError("registry production promotion does not partition the public surface")
+    if promoted > native_count:
+        raise RuntimeError(
+            f"registry production promotion ({promoted}) exceeds native Rust "
+            f"implementation inventory ({native_count})"
+        )
+    if missing_count > remaining:
+        raise RuntimeError(
+            f"contract missing native Rust routes ({missing_count}) exceed "
+            f"registry remaining promotion routes ({remaining})"
+        )
+
+    registry_allows_full = promoted >= total and remaining == 0 and not rust_retired
+    parity_reached = implementation_complete and registry_allows_full
     claim = contract.get("claim")
+
+    if claim not in (FULL_CLAIM, INCOMPLETE_CLAIM):
+        raise RuntimeError("incomplete dual-engine coverage must fail closed")
 
     if claim == FULL_CLAIM:
         unsupported: list[str] = []
-        if inventory_state != "promoted":
+        if not implementation_complete:
             unsupported.append(
                 f"native Rust inventory covers {native_count}/{total} public commands "
                 f"({total - native_count} missing)"
@@ -292,32 +337,20 @@ def verify(*, require_full: bool = False) -> dict[str, object]:
                 "FULL_DUAL_ENGINE_PARITY_PROVEN is unsupported: " + "; ".join(unsupported)
             )
 
-    full_inventory = inventory_state == "promoted"
-    registry_allows_full = promoted >= total and remaining == 0 and not rust_retired
-    if full_inventory and not registry_allows_full:
-        raise RuntimeError(
-            "promoted native Rust inventory contradicts the promotion/retirement registry"
-        )
-    if full_inventory and claim != FULL_CLAIM:
+    if parity_reached and claim != FULL_CLAIM:
         raise RuntimeError("complete dual-engine coverage must carry the full claim")
-    if not full_inventory and claim != INCOMPLETE_CLAIM:
-        raise RuntimeError("incomplete dual-engine coverage must fail closed")
-    if native_count != promoted:
-        raise RuntimeError(
-            f"contract native Rust inventory ({native_count}) does not match registry "
-            f"production promotion ({promoted})"
-        )
-    if total - native_count != remaining:
-        raise RuntimeError(
-            f"contract remaining native Rust routes ({total - native_count}) do not match "
-            f"registry remaining ({remaining})"
-        )
 
-    full = full_inventory and registry_allows_full and claim == FULL_CLAIM
+    full = parity_reached and claim == FULL_CLAIM
     if require_full and not full:
+        if not implementation_complete:
+            raise RuntimeError(
+                f"full dual-engine parity not reached: native={native_count}/{total}, "
+                f"bridged={bridge_count}, missing_native={total - native_count}"
+            )
         raise RuntimeError(
-            f"full dual-engine parity not reached: native={native_count}/{total}, "
-            f"bridged={bridge_count}, missing_native={total - native_count}"
+            f"full dual-engine parity not reached: implementation={native_count}/{total}, "
+            f"promoted={promoted}/{total}, remaining={remaining}, "
+            f"rust_retired={str(rust_retired).lower()}"
         )
 
     return {
@@ -338,6 +371,7 @@ def verify(*, require_full: bool = False) -> dict[str, object]:
             "launcher_bridge_command_count": bridge_count,
             "missing_native_public_command_count": total - native_count,
             "native_coverage_ppm": native_count * 1_000_000 // total,
+            "implementation_complete": implementation_complete,
         },
         "promotion": {
             "python_complete": promotion["python_complete"],
@@ -360,7 +394,10 @@ def main() -> int:
     parser.add_argument(
         "--require-full",
         action="store_true",
-        help="fail unless every Python public command is independently native in Rust",
+        help=(
+            "fail unless every Python public command is independently native in Rust, "
+            "production-promoted, and Rust is not retired"
+        ),
     )
     args = parser.parse_args()
     print(json.dumps(verify(require_full=args.require_full), indent=2, sort_keys=True))

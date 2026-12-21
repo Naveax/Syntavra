@@ -78,7 +78,7 @@ Provider presets and credential references are installation/runtime contracts, n
 
 - Local browser dashboard and installable PWA.
 - VS Code extension with status badge, mode switcher, dashboard launcher, and save-triggered reindex.
-- Retired/frozen Rust companion source and three-OS build workflow; Rust is not a full-parity engine (174/245 public command paths production-promoted, 71 remaining).
+- Retired/frozen Rust companion source and three-OS build workflow; Rust is not a full-parity engine (Rust native implementation inventory covers 245/245 public command paths with 0 missing, while production promotion is frozen at 174/245 public command paths with 71 remaining).
 - 44 controlled host contracts and 48 provider presets.
 - npm, PyPI/uvx, VS Code Marketplace, and native publication workflows are prepared but not claimed as published.
 
@@ -86,7 +86,7 @@ Provider presets and credential references are installation/runtime contracts, n
 
 SignalBench requires equal verified work, real provider-observed receipts, no skipped verifier, no security regression, all declared competitor arms, and the configured paired confidence gate. Missing external execution cannot be replaced with synthetic evidence.
 
-Dual-engine parity is incomplete: Rust is retired/frozen (`rust_retired=true`, `rust_resume_allowed=false`), 174/245 public command paths are production-promoted native Rust routes with 71 remaining, and the canonical inventory lives in `contracts/engine/dual-engine-public-surface-v2.json`. The Python runtime implements 245/245 public command paths and its internal capability record is certified through 280; implementation presence, internal certification and simulated workloads do not establish live certification, external superiority or production maturity.
+Dual-engine parity is incomplete: Rust is retired/frozen (`rust_retired=true`, `rust_resume_allowed=false`). The canonical `rust_surface` inventory records native Rust implementations for 245/245 public command paths (0 missing, 1,000,000 ppm implementation coverage, 0 bridge routes), while production promotion is a separate frozen authority at 174/245 public command paths with 71 remaining; the surface contract lives in `contracts/engine/dual-engine-public-surface-v2.json` and the promotion/retirement authority in the freeze-guard and promotion contracts. The Python runtime implements 245/245 public command paths and its internal capability record is certified through 280; implementation presence, internal certification and simulated workloads do not establish live certification, external superiority or production maturity.
 
 ```text
 DUAL_ENGINE_PARITY_INCOMPLETE

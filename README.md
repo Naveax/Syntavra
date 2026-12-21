@@ -46,13 +46,13 @@ syntavra --engine rust version
 
 Selection precedence is command override, `SYNTAVRA_ENGINE`, project configuration, user configuration and then the explicit `auto` policy. Selecting `python` never invokes Rust. Selecting `rust` never invokes Python; a command without an independent native Rust handler fails closed.
 
-The canonical installed Python surface contains 245 executable public command paths (245/245 implemented), and 280 Python capabilities are internally certified. Rust is retired and frozen (`rust_retired=true`, `rust_resume_allowed=false`): **174/245** public command paths are production-promoted native Rust routes, **71** remain unpromoted, and 0 are counted through a Python-launcher bridge. Bounded R23–R37 contract parity is not treated as a complete native product rewrite, and the canonical dual-engine claim is:
+The canonical installed Python surface contains 245 executable public command paths (Python 245/245 implemented), and 280 Python capabilities are internally certified. The canonical `rust_surface` contract records the Rust **implementation inventory**: **245/245** public command paths have independent native Rust implementations (**0** missing, **1,000,000 ppm** implementation coverage, **0** Python-launcher bridge routes). Production promotion is a separate authority: Rust is retired and frozen (`rust_retired=true`, `rust_resume_allowed=false`), only **174/245** public command paths are production-promoted native Rust routes, and **71** remain unpromoted. Implementation coverage is not production promotion or certification. Bounded R23–R37 contract parity is not treated as a complete native product rewrite, and the canonical dual-engine claim is:
 
 ```text
 DUAL_ENGINE_PARITY_INCOMPLETE
 ```
 
-A full dual-engine parity claim is not made and must not be made while any public command lacks an independent native Rust handler or while Rust remains retired. The inventory is tracked in `contracts/engine/dual-engine-public-surface-v2.json`; Rust development/resume authority and the 174/245 production-promotion boundary are governed separately by the freeze guard and promotion contracts in `contracts/`.
+A full dual-engine parity claim is not made and must not be made while production promotion is below 245 or while Rust remains retired, even though the native Rust implementation inventory covers 245/245 public command paths. The implementation inventory is tracked in `contracts/engine/dual-engine-public-surface-v2.json`; Rust development/resume authority and the 174/245 production-promotion boundary are governed separately by the freeze guard and promotion contracts in `contracts/`.
 
 ## Product surface
 
