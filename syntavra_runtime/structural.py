@@ -50,7 +50,7 @@ class Edge:
 class StructuralIndex:
     """Incremental multi-language semantic and lexical structural graph.
 
-    v0.3 resolves optional LSP/compiler snapshots first, Python AST second, and
+    The runtime resolves optional LSP/compiler snapshots first, Python AST second, and
     language-specific adapters for JS/TS, Rust, Go, Java, C/C++, C#, Ruby, PHP,
     and Lua/Luau. Every indexed file is content-addressed; branch switches and
     timestamp-only changes do not force a full rebuild.

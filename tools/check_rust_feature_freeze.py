@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import ast
+import difflib
 import json
+import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +69,19 @@ def _classify(path: str, contract: dict[str, Any]) -> str | None:
 
 
 _DUAL_ENGINE_SURFACE = "contracts/engine/dual-engine-public-surface-v2.json"
+_DUAL_ENGINE_VERIFIER = "tools/verify_dual_engine_public_surface.py"
+_FALSE_FULL_PARITY_CLAIM = "FULL_DUAL_ENGINE_PARITY_PROVEN"
+_TRUTHFULNESS_CORRECTION_CLAIMS = frozenset({"DUAL_ENGINE_PARITY_INCOMPLETE"})
+_NATIVE_MONOTONE_KEYS = frozenset(
+    {
+        "native_public_command_count",
+        "missing_native_public_command_count",
+        "native_coverage_ppm",
+        "native_public_commands",
+        "python_launcher_bridge_command_count",
+        "python_launcher_bridge_commands",
+    }
+)
 _PYTHON_SURFACE_METADATA_KEYS = frozenset(
     {
         "module_count",
@@ -73,13 +90,28 @@ _PYTHON_SURFACE_METADATA_KEYS = frozenset(
         "digest_encoding",
     }
 )
+_VERIFIER_FORBIDDEN_ADDED_PATTERNS = (
+    re.compile(
+        r"""(?i)["']?(?:rust_resume_allowed|resume_allowed|rust_retired"""
+        r"""|feature_development_allowed|production_promotion_allowed"""
+        r"""|native_counter_change_allowed|promotion_authority_change_allowed"""
+        r"""|remaining71_parity_work_allowed)["']?\]?\s*(?::|=)\s*(?:True|False)\b"""
+    ),
+    re.compile(r"(?i)\bif\s+(?:True|False)\b"),
+    re.compile(
+        r"(?i)\b(?:write_text|write_bytes|open|json\.dump|shutil\."
+        r"|subprocess\.|os\.system|os\.remove|os\.unlink|sys\.exit"
+        r"|exec|eval)\s*\("
+    ),
+)
 
 
-def _read_revision_json(repo: Path, revision: str, path: str) -> dict[str, Any]:
+def _read_revision_text(repo: Path, revision: str, path: str) -> str:
     proc = subprocess.run(
         ["git", "show", f"{revision}:{path}"],
         cwd=repo,
         text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,
@@ -88,10 +120,231 @@ def _read_revision_json(repo: Path, revision: str, path: str) -> dict[str, Any]:
         raise AssertionError(
             f"unable to read {path} at {revision}: {proc.stderr.strip()}"
         )
-    value = json.loads(proc.stdout)
+    return proc.stdout
+
+
+def _read_revision_json(repo: Path, revision: str, path: str) -> dict[str, Any]:
+    value = json.loads(_read_revision_text(repo, revision, path))
     if not isinstance(value, dict):
         raise AssertionError(f"expected JSON object at {revision}:{path}")
     return value
+
+
+def _is_plain_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_claim_truthfulness_correction(repo: Path, *, base: str, head: str) -> bool:
+    """Allow only a fail-closed false FULL claim -> INCOMPLETE correction.
+
+    Every non-claim field other than the native/bridge coverage counters must be
+    unchanged, and coverage may only stay the same or shrink: native commands and
+    ppm may not increase, missing commands may not decrease, bridges may not grow,
+    and no new flags may appear.
+    """
+    try:
+        before = _read_revision_json(repo, base, _DUAL_ENGINE_SURFACE)
+        after = _read_revision_json(repo, head, _DUAL_ENGINE_SURFACE)
+    except Exception:
+        return False
+
+    if before.get("claim") != _FALSE_FULL_PARITY_CLAIM:
+        return False
+    if after.get("claim") not in _TRUTHFULNESS_CORRECTION_CLAIMS:
+        return False
+    if set(before) != set(after):
+        return False
+    for key in before:
+        if key not in {"claim", "rust_surface"} and before[key] != after[key]:
+            return False
+
+    before_rust = before.get("rust_surface")
+    after_rust = after.get("rust_surface")
+    if not isinstance(before_rust, dict) or not isinstance(after_rust, dict):
+        return False
+    if set(before_rust) != set(after_rust):
+        return False
+    for key in before_rust:
+        if key not in _NATIVE_MONOTONE_KEYS and before_rust[key] != after_rust[key]:
+            return False
+
+    before_native = before_rust.get("native_public_command_count")
+    after_native = after_rust.get("native_public_command_count")
+    before_missing = before_rust.get("missing_native_public_command_count")
+    after_missing = after_rust.get("missing_native_public_command_count")
+    before_ppm = before_rust.get("native_coverage_ppm")
+    after_ppm = after_rust.get("native_coverage_ppm")
+    before_bridge_count = before_rust.get("python_launcher_bridge_command_count")
+    after_bridge_count = after_rust.get("python_launcher_bridge_command_count")
+    if not all(
+        _is_plain_int(value)
+        for value in (
+            before_native,
+            after_native,
+            before_missing,
+            after_missing,
+            before_ppm,
+            after_ppm,
+            before_bridge_count,
+            after_bridge_count,
+        )
+    ):
+        return False
+
+    before_bridge = before_rust.get("python_launcher_bridge_commands")
+    after_bridge = after_rust.get("python_launcher_bridge_commands")
+    before_native_commands = before_rust.get("native_public_commands")
+    after_native_commands = after_rust.get("native_public_commands")
+    for value in (before_bridge, after_bridge, before_native_commands, after_native_commands):
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            return False
+    assert isinstance(before_bridge, list) and isinstance(after_bridge, list)
+    assert isinstance(before_native_commands, list) and isinstance(after_native_commands, list)
+    if len(before_bridge) != before_bridge_count or len(after_bridge) != after_bridge_count:
+        return False
+    if (
+        len(before_native_commands) != before_native
+        or len(after_native_commands) != after_native
+    ):
+        return False
+
+    if not (0 <= after_native <= before_native):
+        return False
+    if after_missing < before_missing:
+        return False
+    if not (0 <= after_ppm <= before_ppm):
+        return False
+    if not (0 <= after_bridge_count <= before_bridge_count):
+        return False
+    if not set(after_bridge) <= set(before_bridge):
+        return False
+    if not set(after_native_commands) <= set(before_native_commands):
+        return False
+
+    python_surface = before.get("python_surface")
+    total = python_surface.get("public_command_count") if isinstance(python_surface, dict) else None
+    if not (_is_plain_int(total) and total > 0):
+        return False
+    if before_missing < 0 or after_missing < 0:
+        return False
+    if after_missing != total - after_native:
+        return False
+    if before_ppm != before_native * 1_000_000 // total:
+        return False
+    if after_ppm != after_native * 1_000_000 // total:
+        return False
+    return True
+
+
+def _is_verifier_truthfulness_support(repo: Path, *, base: str, head: str) -> bool:
+    """Allow verifier support only when it preserves checks and adds no relaxations.
+
+    The verifier must keep every base function/class, module-level constant, and
+    raise/assert check; added executable lines must not assign boolean literals to
+    freeze/promotion authority flags, add constant-condition branches, or introduce
+    file writes, process execution, or exit shortcuts.
+    """
+    try:
+        before_source = _read_revision_text(repo, base, _DUAL_ENGINE_VERIFIER)
+        after_source = _read_revision_text(repo, head, _DUAL_ENGINE_VERIFIER)
+    except Exception:
+        return False
+    if not before_source.strip() or before_source == after_source:
+        return False
+    try:
+        before_tree = ast.parse(before_source)
+        after_tree = ast.parse(after_source)
+    except SyntaxError:
+        return False
+
+    def _top_level_definitions(tree: ast.Module) -> set[str]:
+        return {
+            node.name
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        }
+
+    if not _top_level_definitions(before_tree) <= _top_level_definitions(after_tree):
+        return False
+
+    def _module_assignments(tree: ast.Module) -> dict[str, str]:
+        result: dict[str, str] = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        result[target.id] = ast.dump(node.value)
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.value is not None
+            ):
+                result[node.target.id] = ast.dump(node.value)
+        return result
+
+    after_assignments = _module_assignments(after_tree)
+    for name, dumped in _module_assignments(before_tree).items():
+        if after_assignments.get(name) != dumped:
+            return False
+
+    after_checks = Counter(
+        ast.dump(node)
+        for node in ast.walk(after_tree)
+        if isinstance(node, (ast.Raise, ast.Assert))
+    )
+    for node in ast.walk(before_tree):
+        if isinstance(node, (ast.Raise, ast.Assert)):
+            dumped = ast.dump(node)
+            if after_checks[dumped] <= 0:
+                return False
+            after_checks[dumped] -= 1
+
+    for raw in difflib.unified_diff(
+        before_source.splitlines(),
+        after_source.splitlines(),
+        lineterm="",
+        n=0,
+    ):
+        if not raw.startswith("+") or raw.startswith("+++"):
+            continue
+        line = raw[1:]
+        if line.lstrip().startswith("#"):
+            continue
+        code = line.split("#", 1)[0]
+        if any(pattern.search(code) for pattern in _VERIFIER_FORBIDDEN_ADDED_PATTERNS):
+            return False
+    return True
+
+
+def _claim_truthfulness_allowance(
+    repo: Path,
+    *,
+    base: str,
+    head: str,
+    row: dict[str, str],
+    changes: list[dict[str, str]],
+) -> str | None:
+    if row.get("status") != "M" or row.get("role") != "path":
+        return None
+    path = row.get("path")
+    if path == _DUAL_ENGINE_SURFACE:
+        if _is_claim_truthfulness_correction(repo, base=base, head=head):
+            return "claim-truthfulness-correction"
+        return None
+    if path != _DUAL_ENGINE_VERIFIER:
+        return None
+    contract_corrected = any(
+        candidate.get("path") == _DUAL_ENGINE_SURFACE
+        and candidate.get("status") == "M"
+        and candidate.get("role") == "path"
+        and _is_claim_truthfulness_correction(repo, base=base, head=head)
+        for candidate in changes
+    )
+    if contract_corrected and _is_verifier_truthfulness_support(
+        repo, base=base, head=head
+    ):
+        return "claim-truthfulness-verifier-support"
+    return None
 
 
 def _is_python_surface_metadata_sync(
@@ -196,6 +449,7 @@ def check(
     protected_changes: list[dict[str, str]] = []
     allowed_resumed_changes: list[dict[str, str]] = []
     allowed_python_surface_metadata_changes: list[dict[str, str]] = []
+    allowed_claim_truthfulness_changes: list[dict[str, str]] = []
     denied_changes: list[dict[str, str]] = []
     for row in changes:
         path_class = _classify(row["path"], contract)
@@ -214,6 +468,22 @@ def check(
         ):
             allowed_python_surface_metadata_changes.append(
                 {**enriched, "allowance": "python-surface-metadata-sync"}
+            )
+            continue
+        truthfulness_allowance = (
+            _claim_truthfulness_allowance(
+                repo,
+                base=base,
+                head=head,
+                row=row,
+                changes=changes,
+            )
+            if path_class == "promotion-authority"
+            else None
+        )
+        if truthfulness_allowance is not None:
+            allowed_claim_truthfulness_changes.append(
+                {**enriched, "allowance": truthfulness_allowance}
             )
             continue
         if maintenance_exception is None:
@@ -238,15 +508,22 @@ def check(
         "allowed_python_surface_metadata_change_count": len(
             allowed_python_surface_metadata_changes
         ),
+        "allowed_claim_truthfulness_change_count": len(
+            allowed_claim_truthfulness_changes
+        ),
         "denied_change_count": len(denied_changes),
         "protected_changes": protected_changes,
         "allowed_resumed_changes": allowed_resumed_changes,
         "allowed_python_surface_metadata_changes": allowed_python_surface_metadata_changes,
+        "allowed_claim_truthfulness_changes": allowed_claim_truthfulness_changes,
         "denied_changes": denied_changes,
         "policy": (
             "Before Python COMPLETE, ordinary CI denies native, Remaining-71 parity-program, and promotion-authority changes. "
             "Python COMPLETE does not auto-resume Rust; native feature work and Remaining-71 parity work remain frozen while Rust is retired. "
-            "Canonical Python public-surface metadata synchronization remains the only content-scoped promotion-authority exception; explicit maintenance exceptions never grant production promotion."
+            "Canonical Python public-surface metadata synchronization and fail-closed claim truthfulness corrections "
+            "(a false FULL_DUAL_ENGINE_PARITY_PROVEN claim downgraded to DUAL_ENGINE_PARITY_INCOMPLETE with only unchanged or reduced native/bridge coverage, "
+            "optionally paired with verifier changes that preserve existing checks and add no authority relaxation or side effects) "
+            "are the only content-scoped promotion-authority exceptions; explicit maintenance exceptions never grant production promotion."
         ),
     }
 
