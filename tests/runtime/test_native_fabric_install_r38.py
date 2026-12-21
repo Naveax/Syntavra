@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.runtime.test_native_install_r38 import _first_difference, _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 _TRANSACTION = re.compile(r"host-[0-9]+-[0-9a-f]{12}")
@@ -163,7 +164,7 @@ def _database_snapshot(
 ) -> dict[str, Any]:
     database = _database(project)
     assert database.is_file(), database
-    with sqlite3.connect(database) as connection:
+    with open_sqlite(database) as connection:
         connection.row_factory = sqlite3.Row
         tables = [
             row[0]
@@ -401,7 +402,7 @@ def test_native_fabric_install_cursor_repeated_apply_keeps_one_managed_block(
     assert text.startswith("user preface")
     assert text.count("<!-- SYNTAVRA:BEGIN managed-host-integration -->") == 1
     assert text.count("<!-- SYNTAVRA:END managed-host-integration -->") == 1
-    with sqlite3.connect(_database(rust_project)) as connection:
+    with open_sqlite(_database(rust_project)) as connection:
         assert connection.execute(
             "SELECT COUNT(*) FROM host_install_transactions"
         ).fetchone()[0] == 2
@@ -493,7 +494,7 @@ def test_native_fabric_install_invalid_config_fails_without_transaction(
         storage = project / "state" / "host-installations"
         assert storage.is_dir()
         assert list(storage.iterdir()) == []
-        with sqlite3.connect(_database(project)) as connection:
+        with open_sqlite(_database(project)) as connection:
             assert connection.execute(
                 "SELECT COUNT(*) FROM host_install_transactions"
             ).fetchone()[0] == 0

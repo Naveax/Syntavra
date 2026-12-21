@@ -13,6 +13,7 @@ from syntavra_runtime.universal_context_item import (
     RecoveryHandle,
     UniversalContextItem,
 )
+from tests.runtime.sqlite_support import open_sqlite
 
 
 HEX_A = "a" * 64
@@ -165,7 +166,7 @@ class EvidenceStoreV2Tests(unittest.TestCase):
         self.assertEqual(verified["events"], 2)
         self.assertTrue(str(verified["head_hash"]).startswith("sha256:"))
 
-        with sqlite3.connect(self.path) as db:
+        with open_sqlite(self.path) as db:
             db.execute("UPDATE evidence_journal SET actor = 'tampered' WHERE sequence = 1")
             db.commit()
         tampered = self.store.verify_journal()

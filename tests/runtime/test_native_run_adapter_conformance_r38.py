@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 HASH_FIELDS = (
@@ -135,7 +136,7 @@ def _state_shape(project: Path) -> dict[str, Any]:
             continue
         files.append(relative)
         if path.suffix in {".sqlite", ".sqlite3", ".db"}:
-            with sqlite3.connect(path) as connection:
+            with open_sqlite(path) as connection:
                 tables = [
                     row[0]
                     for row in connection.execute(

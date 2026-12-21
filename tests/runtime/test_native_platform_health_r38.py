@@ -11,6 +11,7 @@ from typing import Any
 
 from tests.runtime.test_native_install_r38 import _selector_binary
 from tests.runtime.test_native_run_adapter_conformance_r38 import _state_shape
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 STATUS_ACTIONS = ("platform-status", "competitive-status")
@@ -106,7 +107,7 @@ def _write_artifact(project: Path, *, corrupt: bool) -> None:
     object_path.parent.mkdir(parents=True, exist_ok=True)
     object_path.write_bytes(b"corrupt\n" if corrupt else payload)
     database = root / "artifacts.sqlite3"
-    with sqlite3.connect(database) as connection:
+    with open_sqlite(database) as connection:
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS artifacts (

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -62,7 +63,7 @@ def _run(
 def _event(project: Path) -> dict[str, Any]:
     database = project / "state" / "competitive-fabric.sqlite3"
     assert database.is_file(), database
-    with sqlite3.connect(database) as connection:
+    with open_sqlite(database) as connection:
         connection.row_factory = sqlite3.Row
         row = connection.execute(
             """
@@ -264,5 +265,5 @@ def test_native_fabric_compact_rejects_tiny_budget_without_state_mutation(
     for project in (python_project, rust_project):
         database = project / "state" / "competitive-fabric.sqlite3"
         assert database.is_file()
-        with sqlite3.connect(database) as connection:
+        with open_sqlite(database) as connection:
             assert connection.execute("SELECT COUNT(*) FROM fabric_events").fetchone()[0] == 0

@@ -15,6 +15,7 @@ import pytest
 
 from syntavra_runtime.util import stable_project_id
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXED_MASTER_KEY = base64.b64encode(bytes(range(32))).decode("ascii")
@@ -141,7 +142,7 @@ def _prepare_state(state: Path) -> None:
     nested = state / "nested"
     nested.mkdir()
     (nested / "data.txt").write_text("exact backup payload\n", encoding="utf-8")
-    with sqlite3.connect(state / "runtime.sqlite3") as connection:
+    with open_sqlite(state / "runtime.sqlite3") as connection:
         connection.execute("CREATE TABLE records(id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
         connection.execute("INSERT INTO records(value) VALUES('sqlite-backup-ok')")
     for excluded in ("backups", "backup-keys", "tmp"):
@@ -213,7 +214,7 @@ def _assert_evidence_foundation(extracted: Path) -> None:
         "active_version": 1,
     }
     assert key.stat().st_size == 32
-    with sqlite3.connect(database) as connection:
+    with open_sqlite(database) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         tables = {
             row[0]
@@ -311,7 +312,7 @@ def test_native_backup_create_plaintext_captures_files_and_sqlite(tmp_path: Path
         extract = tmp_path / f"{engine}-extract"
         with tarfile.open(destination, "r") as handle:
             handle.extractall(extract, filter="data")
-        with sqlite3.connect(extract / "runtime.sqlite3") as connection:
+        with open_sqlite(extract / "runtime.sqlite3") as connection:
             assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             assert connection.execute("SELECT value FROM records").fetchone()[0] == "sqlite-backup-ok"
         manifests[engine] = _comparable_manifest(manifest)

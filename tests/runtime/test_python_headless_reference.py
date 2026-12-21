@@ -1,11 +1,25 @@
 from __future__ import annotations
 
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
+from syntavra_runtime.headless_runtime import HeadlessRuntime, JobState
 from tools.certify_python_headless_reference import certify
 
 
+POSIX_ONLY_REASON = (
+    "certify_python_headless_reference uses /bin/sh command fixtures and is "
+    "POSIX-only; native Windows argv execution is covered by "
+    "test_headless_native_argv_execution_uses_platform_subprocess"
+)
+
+
+@unittest.skipIf(
+    sys.platform == "win32" or not Path("/bin/sh").is_file(),
+    POSIX_ONLY_REASON,
+)
 class PythonHeadlessReferenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -102,6 +116,43 @@ class PythonHeadlessReferenceTests(unittest.TestCase):
         self.assertIn("time-derived sha256 job_id", fields)
         self.assertIn("sandbox receipt_id", fields)
         self.assertIn("temporary project/state paths", fields)
+
+
+class HeadlessNativeExecutionTests(unittest.TestCase):
+    def test_native_argv_execution_uses_platform_subprocess_without_posix_shell(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="syntavra-headless-native-") as directory:
+            root = Path(directory)
+            project = root / "project"
+            project.mkdir()
+            runtime = HeadlessRuntime(root / "headless.sqlite3", root / "state")
+            job = runtime.submit(
+                [sys.executable, "-c", "print('headless-native-ok')"],
+                workspace=project,
+                policy={
+                    "timeout_seconds": 30,
+                    "network_hosts": [],
+                    "writable_paths": [],
+                },
+            )
+
+            completed = runtime.run_once("native-worker")
+
+            self.assertIsNotNone(completed)
+            assert completed is not None
+            self.assertEqual(completed.state, JobState.COMPLETED)
+            self.assertEqual(completed.attempts, 1)
+            self.assertEqual(completed.claimed_by, "native-worker")
+            self.assertEqual(completed.result["execution"]["exit_code"], 0)
+            self.assertEqual(
+                completed.result["execution"]["stdout"].strip(),
+                "headless-native-ok",
+            )
+            self.assertEqual(
+                [row["event_type"] for row in runtime.events(job.job_id)],
+                ["submitted", "claimed", "running", "completed"],
+            )
 
 
 if __name__ == "__main__":

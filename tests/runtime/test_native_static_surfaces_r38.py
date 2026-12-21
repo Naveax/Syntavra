@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.runtime.rust_support import selector_binary as _selector_binary
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,17 +45,9 @@ def _python_engine(*arguments: str) -> Any:
 
 
 def _rust_engine(*arguments: str) -> Any:
-    if shutil.which("cargo") is None:
-        pytest.skip("Cargo is required for the real Rust binary differential")
     return _json_command(
         [
-            "cargo",
-            "run",
-            "--quiet",
-            "--locked",
-            "--bin",
-            "syntavra",
-            "--",
+            str(_selector_binary()),
             "--engine",
             "rust",
             *arguments,

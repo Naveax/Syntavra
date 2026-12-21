@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -8,6 +9,25 @@ from syntavra_runtime.language_parsers import TreeSitterLanguageBackend
 from tools.certify_python_graph_language_reference import certify
 
 
+def _missing_optional_dependencies() -> tuple[str, ...]:
+    missing: list[str] = []
+    for name in ("tree_sitter", "tree_sitter_language_pack", "tree_sitter_c_sharp"):
+        try:
+            if importlib.util.find_spec(name) is None:
+                missing.append(name)
+        except (ImportError, ValueError):
+            missing.append(name)
+    return tuple(missing)
+
+
+_MISSING_TREE_SITTER = _missing_optional_dependencies()
+_TREE_SITTER_SKIP_REASON = (
+    "optional tree-sitter dependencies are not installed: "
+    + ", ".join(_MISSING_TREE_SITTER)
+)
+
+
+@unittest.skipIf(bool(_MISSING_TREE_SITTER), _TREE_SITTER_SKIP_REASON)
 class PythonGraphLanguageReferenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

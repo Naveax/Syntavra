@@ -13,6 +13,7 @@ from tests.runtime.test_native_backup_create_r38 import _environment
 from tests.runtime.test_native_compress_get_r38 import _run_rust_with_key
 from tests.runtime.test_native_compress_put_r38 import _json, _run_compress
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -146,7 +147,7 @@ def test_native_compress_verify_matches_python_for_receipt_contract_tampering(
             ["put", "--text", "receipt contract payload β", "--hint", "text"],
         )
     )
-    with sqlite3.connect(state / "compression.sqlite3") as connection:
+    with open_sqlite(state / "compression.sqlite3") as connection:
         connection.execute(
             f"UPDATE compressions SET {column}={value_sql} WHERE compression_id=?",
             (created["compression_id"],),
@@ -168,7 +169,7 @@ def test_native_compress_verify_detects_missing_chunk_row(tmp_path: Path) -> Non
             ["put", "--input", str(source), "--hint", "text"],
         )
     )
-    with sqlite3.connect(state / "compression.sqlite3") as connection:
+    with open_sqlite(state / "compression.sqlite3") as connection:
         connection.execute(
             "DELETE FROM compression_chunks WHERE compression_id=? AND chunk_index=1",
             (created["compression_id"],),
@@ -197,7 +198,7 @@ def test_native_compress_verify_detects_exact_and_chunk_payload_divergence(
             ["put", "--text", "different valid payload", "--hint", "text"],
         )
     )
-    with sqlite3.connect(state / "compression.sqlite3") as connection:
+    with open_sqlite(state / "compression.sqlite3") as connection:
         connection.execute(
             "UPDATE compressions SET exact_handle=? WHERE compression_id=?",
             (second["exact_handle"], first["compression_id"]),
@@ -299,7 +300,7 @@ def test_native_compress_verify_rejects_missing_record_and_invalid_metadata(
             ["put", "--text", "metadata payload", "--hint", "text"],
         )
     )
-    with sqlite3.connect(state / "compression.sqlite3") as connection:
+    with open_sqlite(state / "compression.sqlite3") as connection:
         connection.execute(
             "UPDATE compressions SET metadata_json='{' WHERE compression_id=?",
             (created["compression_id"],),

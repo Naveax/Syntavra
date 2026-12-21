@@ -16,6 +16,7 @@ from tests.runtime.test_native_fabric_install_r38 import (
     _skill,
 )
 from tests.runtime.test_native_install_r38 import _selector_binary
+from tests.runtime.sqlite_support import open_sqlite
 
 
 def _verify(
@@ -213,7 +214,7 @@ def test_native_fabric_verify_user_scope_and_output_receipt_match_python(tmp_pat
             "bytes": output.stat().st_size,
         }
         database = project / "state" / "host-installations.sqlite3"
-        with sqlite3.connect(database) as connection:
+        with open_sqlite(database) as connection:
             assert connection.execute(
                 "SELECT COUNT(*) FROM host_install_transactions"
             ).fetchone()[0] == 0

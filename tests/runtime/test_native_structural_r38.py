@@ -13,36 +13,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.runtime.sqlite_support import open_sqlite
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@lru_cache(maxsize=1)
 def _selector_binary() -> Path:
-    configured = os.environ.get("SYNTAVRA_R38_SELECTOR")
-    if configured:
-        selector = Path(configured)
-        assert selector.is_file(), selector
-        return selector
-    if shutil.which("cargo") is None:
-        pytest.skip("Cargo is required for the real Rust binary differential")
-    completed = subprocess.run(
-        ["cargo", "build", "--quiet", "--locked", "--bins"],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    assert completed.returncode == 0, {
-        "returncode": completed.returncode,
-        "stdout": completed.stdout,
-        "stderr": completed.stderr,
-    }
-    suffix = ".exe" if sys.platform == "win32" else ""
-    selector = ROOT / "target" / "debug" / f"syntavra{suffix}"
-    assert selector.is_file(), selector
-    return selector
+    from tests.runtime.rust_support import selector_binary
+
+    return selector_binary()
 
 
 def _run(
@@ -89,7 +68,7 @@ def _sha256(path: Path) -> str:
 def _initialize_snapshot(state_root: Path, project: Path) -> None:
     state_root.mkdir(parents=True)
     database = state_root / "structural.sqlite3"
-    with sqlite3.connect(database) as db:
+    with open_sqlite(database) as db:
         db.executescript(
             """
             CREATE TABLE structural_files(
