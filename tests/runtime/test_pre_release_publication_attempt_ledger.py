@@ -194,7 +194,7 @@ class PublicationAttemptLedgerWorkflowContractTests(unittest.TestCase):
         start = text.index("  publication-attempt-boundary:")
         block = text[start:]
         self.assertIn("actions: read", block)
-        self.assertIn("actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", block)
+        self.assertIn("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", block)
         self.assertIn("pattern: pre-release-publication-visibility-*", block)
         self.assertIn("path: /tmp/publication-visibility-artifacts", block)
         self.assertIn("continue-on-error: true", block)
