@@ -19,7 +19,7 @@ mod native_evidence_stats;
 mod native_hook;
 #[allow(clippy::pedantic)]
 #[path = "native_host.rs"]
-mod native_host;
+pub(super) mod native_host;
 #[path = "native_init.rs"]
 mod native_init;
 #[path = "native_install.rs"]

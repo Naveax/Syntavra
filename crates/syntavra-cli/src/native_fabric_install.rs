@@ -522,7 +522,7 @@ fn stage(contract: &Value, root: &Path, source_skill: &Path) -> Result<Vec<Stage
             json!({})
         };
         let payload = if contract["host"].as_str() == Some("opencode") && !target.is_file() {
-            super::native_host::opencode_fresh_config_text().into_bytes()
+            super::native_expansion::native_host::opencode_fresh_config_text().into_bytes()
         } else {
             canonical_bytes(&recursive_merge(&existing, &overlay(contract)))?
         };
@@ -626,7 +626,7 @@ pub(crate) fn verify(contract: &Value, root: &Path, scope: &str) -> Result<Value
                     }
                 }
             }
-            let lookup_order = super::native_host::opencode_config_candidates(scope);
+            let lookup_order = super::native_expansion::native_host::opencode_config_candidates(scope);
             details.insert(
                 "config".to_owned(),
                 json!({
